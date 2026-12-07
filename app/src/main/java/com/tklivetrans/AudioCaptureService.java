@@ -92,8 +92,9 @@ public final class AudioCaptureService extends Service {
             byte[] wav=toWav(pcm);
             String result=postGroq(key,wav);
             JSONObject json=new JSONObject(result);
-            String text=json.optString("text","").trim();
-            if(voicePriority) text=filterLowConfidenceSegments(json,text).trim();
+            String recognized=json.optString("text","").trim();
+            if(voicePriority) recognized=filterLowConfidenceSegments(json,recognized).trim();
+            final String text=recognized;
             if(!text.isEmpty()){
                 String old=getSharedPreferences("transcript",0).getString("text","");
                 String combined=(old.isEmpty()?"":old+"\n")+text;
