@@ -10,7 +10,6 @@ import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 import de.robv.android.xposed.XposedHelpers;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
-import de.robv.android.xposed.AndroidAppHelper;
 
 import java.util.HashSet;
 import java.util.Set;
@@ -101,7 +100,11 @@ public final class TikTokHook implements IXposedHookLoadPackage {
 
     private void emit(String type, String owner, String method) {
         try {
-            Context context = AndroidAppHelper.currentApplication();
+            // Resolve the host application's Context through Android's framework API.
+            // This avoids a compile-time dependency on AndroidAppHelper, which is absent
+            // from the Xposed API artifact currently used by this project.
+            Class<?> activityThread = XposedHelpers.findClass("android.app.ActivityThread", null);
+            Context context = (Context) XposedHelpers.callStaticMethod(activityThread, "currentApplication");
             if (context == null) return;
             Intent intent = new Intent(ACTION);
             intent.setPackage("com.tklivetrans");
