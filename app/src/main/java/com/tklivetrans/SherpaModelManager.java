@@ -39,7 +39,8 @@ public final class SherpaModelManager {
             decoder = "decoder-epoch-99-avg-1.onnx";
             joiner = "joiner-epoch-99-avg-1.int8.onnx";
         }
-        File root = new File(context.getFilesDir(), "sherpa_models");
+        File root = getModelRoot(context);
+        if (listener != null) listener.onProgress("模型保存位置：" + root.getAbsolutePath());
         if (!root.exists() && !root.mkdirs()) throw new IOException("无法创建模型目录");
         File dir = new File(root, folder);
         ModelFiles files = new ModelFiles(dir, encoder, decoder, joiner);
@@ -78,6 +79,16 @@ public final class SherpaModelManager {
         if (!valid(files)) throw new IOException("模型解压不完整，请重新下载");
         if (listener != null) listener.onProgress("本地语音模型已就绪");
         return files;
+    }
+
+    public static File getModelRoot(Context context) {
+        String location = context.getSharedPreferences("recognition", Context.MODE_PRIVATE)
+                .getString("model_storage", "internal");
+        if ("external".equals(location)) {
+            File external = context.getExternalFilesDir("sherpa_models");
+            if (external != null) return external;
+        }
+        return new File(context.getFilesDir(), "sherpa_models");
     }
 
     private static boolean valid(ModelFiles f) {
