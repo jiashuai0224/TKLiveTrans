@@ -136,7 +136,8 @@ public final class AudioCaptureService extends Service {
                 double noSpeech=segment.optDouble("no_speech_prob",1.0);
                 double logprob=segment.optDouble("avg_logprob",-10.0);
                 String part=segment.optString("text","").trim();
-                if(!part.isEmpty() && noSpeech<=0.45 && logprob>=-1.0){
+                double compression=segment.optDouble("compression_ratio",0.0);
+                if(!part.isEmpty() && noSpeech<=0.40 && logprob>=-0.90 && (compression<=2.4 || compression==0.0)){
                     if(accepted.length()>0)accepted.append(' ');
                     accepted.append(part);
                 }
@@ -173,6 +174,10 @@ public final class AudioCaptureService extends Service {
         c.setRequestProperty("Authorization","Bearer "+key);c.setRequestProperty("Content-Type","multipart/form-data; boundary="+BOUNDARY);
         try(DataOutputStream o=new DataOutputStream(c.getOutputStream())){
             field(o,"model","whisper-large-v3"); field(o,"response_format",voicePriority?"verbose_json":"json");
+            if(voicePriority){
+                field(o,"temperature","0");
+                field(o,"prompt","Transcribe only natural spoken conversation from the livestream host. Ignore background music, singing, sung vocals, song lyrics, and musical performances. Do not output or translate lyrics. Prefer ordinary spoken dialogue, even when music is playing underneath.");
+            }
             o.writeBytes("--"+BOUNDARY+"\r\nContent-Disposition: form-data; name=\"file\"; filename=\"live.wav\"\r\nContent-Type: audio/wav\r\n\r\n");
             o.write(wav);o.writeBytes("\r\n--"+BOUNDARY+"--\r\n");o.flush();
         }
