@@ -31,6 +31,7 @@ public final class TikTokHook implements IXposedHookLoadPackage {
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
         if (!TIKTOK.equals(lpparam.packageName)) return;
         XposedBridge.log(TAG + "loaded in TikTok " + lpparam.processName);
+        emit("MODULE_LOADED", lpparam.processName, "handleLoadPackage");
 
         hookActivityLifecycle();
         hookLiveFragment(lpparam.classLoader, LIVE_FRAGMENT,
