@@ -42,8 +42,8 @@ public final class MainActivity extends Activity {
         hero.setBackground(round(0xFF1A3150,0xFF17243B,22));
         TextView brand=label("TK  /  LIVE TRANSLATOR",12,ACCENT,true);hero.addView(brand);
         TextView title=label("直播实时字幕",29,TEXT,true);LinearLayout.LayoutParams tp=new LinearLayout.LayoutParams(-1,-2);tp.topMargin=dp(12);hero.addView(title,tp);
-        TextView subtitle=label("听懂每一场直播 · 自动识别多语言并翻译成中文",13,0xFFC4D0E4,false);LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(-1,-2);sp.topMargin=dp(8);hero.addView(subtitle,sp);
-        TextView chip=label("●  自动识别语言     ●  简体中文字幕",11,ACCENT,true);LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-1,-2);cp.topMargin=dp(18);hero.addView(chip,cp);
+        TextView subtitle=label("本地实时识别主播语音 · 翻译为简体中文字幕",13,0xFFC4D0E4,false);LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(-1,-2);sp.topMargin=dp(8);hero.addView(subtitle,sp);
+        TextView chip=label("●  选择识别语种     ●  简体中文字幕",11,ACCENT,true);LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-1,-2);cp.topMargin=dp(18);hero.addView(chip,cp);
         root.addView(hero,match());space(root,18);
 
         section(root,"01","识别与翻译");
