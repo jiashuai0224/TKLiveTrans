@@ -43,11 +43,39 @@ public final class FloatingSubtitleService extends Service {
         }
         handler.postDelayed(this,350);
     }};
-    @Override public void onCreate(){super.onCreate();wm=(WindowManager)getSystemService(WINDOW_SERVICE);createNotification();}
+    private void recordState(String state,String detail){
+        getSharedPreferences("status",MODE_PRIVATE).edit()
+                .putString("floating_service",state)
+                .putString("floating_detail",detail==null?"":detail)
+                .putLong("floating_time",System.currentTimeMillis()).apply();
+    }
+    @Override public void onCreate(){
+        super.onCreate();
+        recordState("服务已创建","正在初始化悬浮字幕服务");
+        wm=(WindowManager)getSystemService(WINDOW_SERVICE);
+        createNotification();
+    }
     @Override public int onStartCommand(Intent intent,int flags,int id){
-        if(intent!=null&&ACTION_HIDE.equals(intent.getAction())){removePanel();stopSelf();return START_NOT_STICKY;}
-        if(!Settings.canDrawOverlays(this)){stopSelf();return START_NOT_STICKY;}
-        startForeground(4301,notification());showPanel();return START_STICKY;
+        String action=intent==null?"<null>":String.valueOf(intent.getAction());
+        recordState("收到启动命令","action="+action);
+        if(intent!=null&&ACTION_HIDE.equals(intent.getAction())){
+            removePanel();recordState("已隐藏","用户关闭了悬浮字幕");stopSelf();return START_NOT_STICKY;
+        }
+        if(!Settings.canDrawOverlays(this)){
+            recordState("启动失败","Android 未授予显示在其他应用上层权限");
+            stopSelf();return START_NOT_STICKY;
+        }
+        try{
+            startForeground(4301,notification());
+            recordState("前台服务已启动","正在创建悬浮窗口");
+            showPanel();
+        }catch(Exception e){
+            recordState("启动异常",e.getClass().getSimpleName()+": "+String.valueOf(e.getMessage()));
+            try{stopForeground(true);}catch(Exception ignored){}
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        return START_STICKY;
     }
     private void createNotification(){if(Build.VERSION.SDK_INT>=26){NotificationManager nm=getSystemService(NotificationManager.class);nm.createNotificationChannel(new NotificationChannel("subtitle","TKLiveTrans 悬浮字幕",NotificationManager.IMPORTANCE_LOW));}}
     private Notification notification(){Notification.Builder b=Build.VERSION.SDK_INT>=26?new Notification.Builder(this,"subtitle"):new Notification.Builder(this);return b.setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("TKLiveTrans").setContentText("透明悬浮字幕正在运行").setOngoing(true).build();}
@@ -63,7 +91,17 @@ public final class FloatingSubtitleService extends Service {
         int type=Build.VERSION.SDK_INT>=26?WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY:WindowManager.LayoutParams.TYPE_PHONE;
         params=new WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT,WindowManager.LayoutParams.WRAP_CONTENT,type,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,PixelFormat.TRANSLUCENT);
         params.gravity=Gravity.TOP|Gravity.LEFT;params.x=30;params.y=500;
-        try{wm.addView(container,params);root=container;handler.post(updater);}catch(Exception e){root=null;stopSelf();}
+        try{
+            wm.addView(container,params);
+            root=container;
+            recordState("悬浮窗口已创建","WindowManager.addView 成功；窗口已显示");
+            handler.post(updater);
+        }catch(Exception e){
+            root=null;
+            recordState("窗口创建失败",e.getClass().getSimpleName()+": "+String.valueOf(e.getMessage()));
+            try{stopForeground(true);}catch(Exception ignored){}
+            stopSelf();
+        }
     }
     private boolean dragTouch(View v,MotionEvent e){
         switch(e.getAction()){
@@ -74,6 +112,10 @@ public final class FloatingSubtitleService extends Service {
     }
     private void applyStyle(){originalView.setTextColor(originalColor);translatedView.setTextColor(translatedColor);originalView.setTextSize(originalSize);translatedView.setTextSize(translatedSize);}
     private void removePanel(){handler.removeCallbacks(updater);if(root!=null){try{wm.removeView(root);}catch(Exception ignored){}root=null;originalView=null;translatedView=null;}try{stopForeground(true);}catch(Exception ignored){}}
-    @Override public void onDestroy(){removePanel();super.onDestroy();}
+    @Override public void onDestroy(){
+        removePanel();
+        recordState("服务已停止","悬浮字幕服务已结束");
+        super.onDestroy();
+    }
     @Override public IBinder onBind(Intent i){return null;}
 }
