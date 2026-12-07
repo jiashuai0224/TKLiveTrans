@@ -16,12 +16,12 @@ public final class FloatingSubtitleService extends Service {
     public static final String ACTION_HIDE="com.tklivetrans.FLOAT_HIDE";
     private WindowManager wm;
     private View root;
-    private TextView originalView, translatedView, toolbar;
+    private TextView originalView, translatedView;
     private WindowManager.LayoutParams params;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private float downX,downY;
     private int startX,startY;
-    private boolean showOriginal=false, toolbarVisible=true;
+    private boolean showOriginal=false;
     private final int[] colors={Color.WHITE,Color.YELLOW,Color.CYAN,0xFF7CFC00,0xFFFF8C00,0xFFFF69B4,0xFFFF5555};
     private int originalColor=Color.WHITE, translatedColor=Color.WHITE;
     private int colorTarget=1;
@@ -53,9 +53,6 @@ public final class FloatingSubtitleService extends Service {
         originalView=new TextView(this);originalView.setTextColor(originalColor);originalView.setTextSize(originalSize);originalView.setGravity(Gravity.CENTER);originalView.setTypeface(Typeface.DEFAULT,Typeface.BOLD);originalView.setShadowLayer(4f,1f,2f,Color.BLACK);originalView.setMaxLines(3);
         translatedView=new TextView(this);translatedView.setTextColor(translatedColor);translatedView.setTextSize(translatedSize);translatedView.setGravity(Gravity.CENTER);translatedView.setTypeface(Typeface.DEFAULT,Typeface.BOLD);translatedView.setShadowLayer(4f,1f,2f,Color.BLACK);translatedView.setMaxLines(3);
         captions.addView(originalView,new LinearLayout.LayoutParams(-1,-2));captions.addView(translatedView,new LinearLayout.LayoutParams(-1,-2));container.addView(captions,new LinearLayout.LayoutParams(-1,-2));
-        toolbar=new TextView(this);toolbar.setText("原文  |  中文颜色  |  原文颜色  |  字号 − / +  |  关闭");toolbar.setTextColor(Color.WHITE);toolbar.setTextSize(12);toolbar.setPadding(12,8,12,8);
-        GradientDrawable bg=new GradientDrawable();bg.setColor(0xAA222222);bg.setCornerRadius(18);toolbar.setBackground(bg);toolbar.setVisibility(View.VISIBLE);container.addView(toolbar,new LinearLayout.LayoutParams(-2,-2));
-        toolbar.setOnClickListener(v->showSettingsMenu());
         captions.setOnTouchListener(this::dragTouch);
         int type=Build.VERSION.SDK_INT>=26?WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY:WindowManager.LayoutParams.TYPE_PHONE;
         params=new WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT,WindowManager.LayoutParams.WRAP_CONTENT,type,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,PixelFormat.TRANSLUCENT);
@@ -66,22 +63,11 @@ public final class FloatingSubtitleService extends Service {
         switch(e.getAction()){
             case MotionEvent.ACTION_DOWN:downX=e.getRawX();downY=e.getRawY();startX=params.x;startY=params.y;return true;
             case MotionEvent.ACTION_MOVE:params.x=startX+(int)(e.getRawX()-downX);params.y=startY+(int)(e.getRawY()-downY);try{wm.updateViewLayout(root,params);}catch(Exception ignored){}return true;
-            case MotionEvent.ACTION_UP:if(Math.abs(e.getRawX()-downX)<10&&Math.abs(e.getRawY()-downY)<10){toolbarVisible=!toolbarVisible;toolbar.setVisibility(toolbarVisible?View.VISIBLE:View.GONE);}return true;
+            case MotionEvent.ACTION_UP:return true;
         }return true;
     }
-    private void showSettingsMenu(){
-        PopupMenu menu=new PopupMenu(this,toolbar);
-        menu.getMenu().add("切换原文显示").setOnMenuItemClickListener(item->{showOriginal=!showOriginal;return true;});
-        menu.getMenu().add("中文字体颜色").setOnMenuItemClickListener(item->{colorTarget=1;cycleColor();return true;});
-        menu.getMenu().add("原文字体颜色").setOnMenuItemClickListener(item->{colorTarget=0;cycleColor();return true;});
-        menu.getMenu().add("字体放大").setOnMenuItemClickListener(item->{originalSize=Math.min(32,originalSize+2);translatedSize=Math.min(36,translatedSize+2);applyStyle();return true;});
-        menu.getMenu().add("字体缩小").setOnMenuItemClickListener(item->{originalSize=Math.max(12,originalSize-2);translatedSize=Math.max(14,translatedSize-2);applyStyle();return true;});
-        menu.getMenu().add("关闭字幕").setOnMenuItemClickListener(item->{removePanel();stopSelf();return true;});
-        menu.show();
-    }
-    private void cycleColor(){int current=colorTarget==1?translatedColor:originalColor;int idx=0;for(int i=0;i<colors.length;i++)if(colors[i]==current)idx=i;int next=colors[(idx+1)%colors.length];if(colorTarget==1)translatedColor=next;else originalColor=next;applyStyle();}
     private void applyStyle(){originalView.setTextColor(originalColor);translatedView.setTextColor(translatedColor);originalView.setTextSize(originalSize);translatedView.setTextSize(translatedSize);}
-    private void removePanel(){handler.removeCallbacks(updater);if(root!=null){try{wm.removeView(root);}catch(Exception ignored){}root=null;originalView=null;translatedView=null;toolbar=null;}try{stopForeground(true);}catch(Exception ignored){}}
+    private void removePanel(){handler.removeCallbacks(updater);if(root!=null){try{wm.removeView(root);}catch(Exception ignored){}root=null;originalView=null;translatedView=null;}try{stopForeground(true);}catch(Exception ignored){}}
     @Override public void onDestroy(){removePanel();super.onDestroy();}
     @Override public IBinder onBind(Intent i){return null;}
 }
