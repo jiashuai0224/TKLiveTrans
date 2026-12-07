@@ -53,7 +53,7 @@ public final class MainActivity extends Activity {
         keyCard.addView(apiKey,match());space(keyCard,10);
         TextView provider=label("语音识别：Whisper large-v3（自动语言检测）\n翻译：Google 翻译 → 简体中文",12,MUTED,false);keyCard.addView(provider);
         voicePrioritySetting=new CheckBox(this);voicePrioritySetting.setText("主播人声优先：尽量过滤背景音乐和歌词");voicePrioritySetting.setTextColor(TEXT);voicePrioritySetting.setButtonTintList(android.content.res.ColorStateList.valueOf(ACCENT));voicePrioritySetting.setChecked(true);keyCard.addView(voicePrioritySetting);
-        TextView voiceNote=label("开启后先进行本地人声特征筛选，再利用 Whisper 片段置信度过滤。纯音乐更容易被跳过；歌曲歌词或主播与音乐重叠时仍可能误识别。",11,MUTED,false);keyCard.addView(voiceNote);
+        TextView voiceNote=label("开启后会提示 Whisper 只转写主播正常说话、忽略背景音乐和演唱歌词，并结合本地人声特征及识别置信度过滤。此功能是尽力抑制，无法保证完全分离主播与歌声；主播和歌曲同时发声时仍可能误判。",11,MUTED,false);keyCard.addView(voiceNote);
         Button saveKey=actionButton("安全保存 API Key",false);saveKey.setOnClickListener(v->{String k=apiKey.getText().toString().trim();if(!k.startsWith("gsk_")){setMessage("请检查 Groq API Key");return;}try{ApiKeyStore.save(this,k);setMessage("API Key 已加密保存");}catch(Exception e){setMessage("保存失败："+e.getMessage());}});keyCard.addView(saveKey,match());
 
         LinearLayout actions=new LinearLayout(this);actions.setOrientation(LinearLayout.VERTICAL);actions.setPadding(0,dp(12),0,0);
