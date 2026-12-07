@@ -33,7 +33,7 @@ public final class SherpaModelManager {
             decoder = "decoder-epoch-99-avg-1.onnx";
             joiner = "joiner-epoch-99-avg-1.int8.onnx";
         } else {
-            folder = "sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20";
+            folder = "sherpa-onnx-streaming-zipformer-small-bilingual-zh-en-2023-02-16";
             archive = folder + ".tar.bz2";
             encoder = "encoder-epoch-99-avg-1.int8.onnx";
             decoder = "decoder-epoch-99-avg-1.onnx";
