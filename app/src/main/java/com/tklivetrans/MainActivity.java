@@ -53,6 +53,20 @@ public final class MainActivity extends Activity {
         Button stop=new Button(this); stop.setText("停止采集和识别");
         stop.setOnClickListener(v->{Intent i=new Intent(this,AudioCaptureService.class);i.setAction(AudioCaptureService.ACTION_STOP);startService(i);audioStatus.setText("正在停止…");});root.addView(stop);
 
+        Button showFloat=new Button(this); showFloat.setText("开启直播悬浮字幕");
+        showFloat.setOnClickListener(v->{
+            if(android.provider.Settings.canDrawOverlays(this)){
+                startService(new Intent(this,FloatingSubtitleService.class).setAction(FloatingSubtitleService.ACTION_SHOW));
+                audioStatus.setText("悬浮字幕已启动；可拖动顶部工具条移动位置。");
+            }else{
+                Intent permission=new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,android.net.Uri.parse("package:"+getPackageName()));
+                startActivity(permission);
+                audioStatus.setText("请在系统设置中允许 TKLiveTrans 显示在其他应用上层，然后返回本应用再次点击。");
+            }
+        });root.addView(showFloat);
+        Button hideFloat=new Button(this); hideFloat.setText("关闭直播悬浮字幕");
+        hideFloat.setOnClickListener(v->{startService(new Intent(this,FloatingSubtitleService.class).setAction(FloatingSubtitleService.ACTION_HIDE));audioStatus.setText("已请求关闭悬浮字幕");});root.addView(hideFloat);
+
         audioStatus=new TextView(this);audioStatus.setTextSize(15);audioStatus.setPadding(0,12,0,12);root.addView(audioStatus);
         transcript=new TextView(this);transcript.setTextSize(16);root.addView(transcript);
         status=new TextView(this);status.setTextSize(13);status.setPadding(0,16,0,0);root.addView(status);
