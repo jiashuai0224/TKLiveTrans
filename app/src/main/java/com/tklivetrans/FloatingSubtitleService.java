@@ -22,18 +22,23 @@ public final class FloatingSubtitleService extends Service {
     private float downX,downY;
     private int startX,startY;
     private boolean showOriginal=false;
-    private final int[] colors={Color.WHITE,Color.YELLOW,Color.CYAN,0xFF7CFC00,0xFFFF8C00,0xFFFF69B4,0xFFFF5555};
     private int originalColor=Color.WHITE, translatedColor=Color.WHITE;
-    private int colorTarget=1;
     private float originalSize=16f, translatedSize=21f;
     private final Runnable updater=new Runnable(){@Override public void run(){
         if(root!=null){
             var p=getSharedPreferences("transcript",MODE_PRIVATE);
-            String src=p.getString("last_text", "");
-            String zh=p.getString("last_translation", "");
-            originalView.setText(src.isEmpty()?"":src);
+            String src=p.getString("last_text","");
+            String zh=p.getString("last_translation","");
+            var s=getSharedPreferences("subtitle_settings",MODE_PRIVATE);
+            showOriginal=s.getBoolean("show_original",false);
+            originalColor=s.getInt("original_color",Color.WHITE);
+            translatedColor=s.getInt("translated_color",Color.WHITE);
+            originalSize=s.getInt("original_size",16);
+            translatedSize=s.getInt("translated_size",21);
+            originalView.setText(src);
             translatedView.setText(zh.isEmpty()?"等待主播讲话…":zh);
             originalView.setVisibility(showOriginal&&!src.isEmpty()?View.VISIBLE:View.GONE);
+            applyStyle();
         }
         handler.postDelayed(this,350);
     }};
