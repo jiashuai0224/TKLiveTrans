@@ -43,6 +43,10 @@ public final class AudioCaptureService extends Service {
         try{
             String apiKey=ApiKeyStore.load(this);
             voicePriority=getSharedPreferences("recognition",MODE_PRIVATE).getBoolean("voice_priority",true);
+            // A new session starts with a clean, single-caption state; no transcript history is retained.
+            getSharedPreferences("transcript",MODE_PRIVATE).edit()
+                    .putString("text","").putString("last_text","")
+                    .putString("translated","").putString("last_translation","").apply();
             if(apiKey.isEmpty()){status("缺少 API Key","请先在主界面保存 Groq API Key",0);stopSelf();return;}
             startForeground(4300,notification("正在识别直播语音"),ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
             projection=((MediaProjectionManager)getSystemService(MEDIA_PROJECTION_SERVICE)).getMediaProjection(code,data);
