@@ -24,8 +24,9 @@ public final class MainActivity extends Activity {
     private static final String[] COLOR_NAMES={"白色","黄色","青色","绿色","橙色","粉色","红色"};
     private static final int[] COLOR_VALUES={0xFFFFFFFF,0xFFFFFF00,0xFF00FFFF,0xFF7CFC00,0xFFFF8C00,0xFFFF69B4,0xFFFF5555};
     private TextView status,audioStatus,transcript,moduleStatus,versionStatus;
-    private EditText apiKey,testText;
-    private CheckBox showOriginalSetting,voicePrioritySetting;
+    private EditText testText;
+    private Spinner asrLanguageSetting;
+    private CheckBox showOriginalSetting;
     private Spinner originalColorSetting,translatedColorSetting;
     private SeekBar originalSizeSetting,translatedSizeSetting;
 
@@ -47,18 +48,21 @@ public final class MainActivity extends Activity {
 
         section(root,"01","识别与翻译");
         LinearLayout keyCard=card(root);
-        addLabel(keyCard,"Groq API Key");
-        apiKey=new EditText(this);apiKey.setSingleLine(true);apiKey.setTextColor(TEXT);apiKey.setHintTextColor(MUTED);apiKey.setHint("粘贴 gsk_ 开头的密钥");apiKey.setTextSize(14);apiKey.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);apiKey.setPadding(dp(14),dp(12),dp(14),dp(12));apiKey.setBackground(round(CARD_ALT,CARD_ALT,12));
-        try{String saved=ApiKeyStore.load(this);if(!saved.isEmpty())apiKey.setText(saved);}catch(Exception ignored){}
-        keyCard.addView(apiKey,match());space(keyCard,10);
-        TextView provider=label("语音识别：Whisper large-v3（自动语言检测）\n翻译：Google 翻译 → 简体中文",12,MUTED,false);keyCard.addView(provider);
-        voicePrioritySetting=new CheckBox(this);voicePrioritySetting.setText("主播人声优先：尽量过滤背景音乐和歌词");voicePrioritySetting.setTextColor(TEXT);voicePrioritySetting.setButtonTintList(android.content.res.ColorStateList.valueOf(ACCENT));voicePrioritySetting.setChecked(true);keyCard.addView(voicePrioritySetting);
-        TextView voiceNote=label("开启后会提示 Whisper 只转写主播正常说话、忽略背景音乐和演唱歌词，并结合本地人声特征及识别置信度过滤。此功能是尽力抑制，无法保证完全分离主播与歌声；主播和歌曲同时发声时仍可能误判。",11,MUTED,false);keyCard.addView(voiceNote);
-        Button saveKey=actionButton("安全保存 API Key",false);saveKey.setOnClickListener(v->{String k=apiKey.getText().toString().trim();if(!k.startsWith("gsk_")){setMessage("请检查 Groq API Key");return;}try{ApiKeyStore.save(this,k);setMessage("API Key 已加密保存");}catch(Exception e){setMessage("保存失败："+e.getMessage());}});keyCard.addView(saveKey,match());
+        addLabel(keyCard,"本地流式识别语种");
+        asrLanguageSetting=new Spinner(this);
+        ArrayAdapter<String> languageAdapter=new ArrayAdapter<String>(this,android.R.layout.simple_spinner_item,
+                new String[]{"中英双语（推荐）","韩语"});
+        languageAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        asrLanguageSetting.setAdapter(languageAdapter);
+        keyCard.addView(asrLanguageSetting,match());
+        TextView provider=label("语音识别：Sherpa-ONNX 本地流式识别（免费，不需要 API Key）\n翻译：Google 翻译网络接口 → 简体中文\n首次使用会下载所选语种模型，建议使用 Wi-Fi。",12,MUTED,false);
+        LinearLayout.LayoutParams providerParams=match();providerParams.topMargin=dp(10);keyCard.addView(provider,providerParams);
+        TextView voiceNote=label("中英双语和韩语使用不同的本地模型。当前版本尚未集成真正的人声/伴奏分离，背景音乐或歌词与主播声音重叠时仍可能识别出来。后台下载、识别和过滤状态不会显示在直播字幕上。",11,MUTED,false);
+        LinearLayout.LayoutParams voiceParams=match();voiceParams.topMargin=dp(8);keyCard.addView(voiceNote,voiceParams);
 
         LinearLayout actions=new LinearLayout(this);actions.setOrientation(LinearLayout.VERTICAL);actions.setPadding(0,dp(12),0,0);
-        Button start=actionButton("▶   开始实时识别与翻译",true);
-        start.setOnClickListener(v->{try{String k=apiKey.getText().toString().trim();if(k.startsWith("gsk_"))ApiKeyStore.save(this,k);saveTranslationSettings();}catch(Exception e){setMessage("设置保存失败："+e.getMessage());return;}beginPermissionFlow();});
+        Button start=actionButton("▶   开始本地实时识别与翻译",true);
+        start.setOnClickListener(v->{try{saveTranslationSettings();}catch(Exception e){setMessage("设置保存失败："+e.getMessage());return;}beginPermissionFlow();});
         actions.addView(start,match());
         Button stop=actionButton("■   停止语音采集",false);stop.setOnClickListener(v->{Intent i=new Intent(this,AudioCaptureService.class);i.setAction(AudioCaptureService.ACTION_STOP);startService(i);setMessage("正在停止采集…");});LinearLayout.LayoutParams bp=match();bp.topMargin=dp(8);actions.addView(stop,bp);
         keyCard.addView(actions);
@@ -114,13 +118,19 @@ public final class MainActivity extends Activity {
     private void loadSubtitleSettings(){if(showOriginalSetting==null)return;var p=getSharedPreferences("subtitle_settings",MODE_PRIVATE);showOriginalSetting.setChecked(p.getBoolean("show_original",false));translatedColorSetting.setSelection(Math.max(0,colorIndex(p.getInt("translated_color",Color.WHITE))));originalColorSetting.setSelection(Math.max(0,colorIndex(p.getInt("original_color",Color.WHITE))));translatedSizeSetting.setProgress(Math.max(0,Math.min(22,p.getInt("translated_size",21)-14)));originalSizeSetting.setProgress(Math.max(0,Math.min(22,p.getInt("original_size",16)-14)));}
     private int colorIndex(int color){for(int i=0;i<COLOR_VALUES.length;i++)if(COLOR_VALUES[i]==color)return i;return 0;}
     private void saveSubtitleSettings(){getSharedPreferences("subtitle_settings",MODE_PRIVATE).edit().putBoolean("show_original",showOriginalSetting.isChecked()).putInt("translated_color",COLOR_VALUES[translatedColorSetting.getSelectedItemPosition()]).putInt("original_color",COLOR_VALUES[originalColorSetting.getSelectedItemPosition()]).putInt("translated_size",translatedSizeSetting.getProgress()+14).putInt("original_size",originalSizeSetting.getProgress()+14).apply();setMessage("字幕样式已保存，悬浮字幕会自动应用。");}
-    private void loadTranslationSettings(){getSharedPreferences("translation",MODE_PRIVATE).edit().putString("target","zh-CN").remove("provider").apply();if(voicePrioritySetting!=null)voicePrioritySetting.setChecked(getSharedPreferences("recognition",MODE_PRIVATE).getBoolean("voice_priority",true));}
-    private void saveTranslationSettings(){getSharedPreferences("translation",MODE_PRIVATE).edit().putString("target","zh-CN").remove("provider").apply();if(voicePrioritySetting!=null)getSharedPreferences("recognition",MODE_PRIVATE).edit().putBoolean("voice_priority",voicePrioritySetting.isChecked()).apply();}
-    private void testTranslation(){String sample=testText.getText().toString().trim();if(sample.isEmpty()){setMessage("请输入测试文本");return;}setMessage("正在请求 Google 翻译…");new Thread(()->{try{String result=TranslationClient.test(this,sample);runOnUiThread(()->setMessage("翻译测试成功：\n"+result));}catch(Exception e){runOnUiThread(()->setMessage("翻译失败："+e.getMessage()));}},"TKLT-Translate-Test").start();}
+    private void loadTranslationSettings(){
+        getSharedPreferences("translation",MODE_PRIVATE).edit().putString("target","zh-CN").remove("provider").apply();
+        if(asrLanguageSetting!=null){String model=getSharedPreferences("recognition",MODE_PRIVATE).getString("model","zh_en");asrLanguageSetting.setSelection("ko".equals(model)?1:0);}
+    }
+    private void saveTranslationSettings(){
+        getSharedPreferences("translation",MODE_PRIVATE).edit().putString("target","zh-CN").remove("provider").apply();
+        if(asrLanguageSetting!=null)getSharedPreferences("recognition",MODE_PRIVATE).edit().putString("model",asrLanguageSetting.getSelectedItemPosition()==1?"ko":"zh_en").apply();
+    }
+    private void testTranslation(){String sample=testText.getText().toString().trim();if(sample.isEmpty()){setMessage("请输入测试文本");return;}setMessage("正在测试免费翻译接口…");new Thread(()->{try{String result=TranslationClient.test(this,sample);runOnUiThread(()->setMessage("翻译测试成功：\n"+result));}catch(Exception e){runOnUiThread(()->setMessage("翻译失败："+e.getMessage()));}},"TKLT-Translate-Test").start();}
     private void beginPermissionFlow(){if(Build.VERSION.SDK_INT<29){setMessage("需要 Android 10 或更高版本");return;}if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},REQUEST_RECORD_AUDIO);return;}requestProjectionConsent();}
     private void requestProjectionConsent(){MediaProjectionManager m=(MediaProjectionManager)getSystemService(MEDIA_PROJECTION_SERVICE);startActivityForResult(m.createScreenCaptureIntent(),REQUEST_MEDIA_PROJECTION);}
     @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==REQUEST_RECORD_AUDIO){if(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED)requestProjectionConsent();else setMessage("未获得录音权限");}}
-    @Override protected void onActivityResult(int r,int c,Intent d){super.onActivityResult(r,c,d);if(r==REQUEST_MEDIA_PROJECTION){if(c==RESULT_OK&&d!=null){Intent s=new Intent(this,AudioCaptureService.class).setAction(AudioCaptureService.ACTION_START);s.putExtra(AudioCaptureService.EXTRA_RESULT_CODE,c);s.putExtra(AudioCaptureService.EXTRA_RESULT_DATA,d);if(Build.VERSION.SDK_INT>=26)startForegroundService(s);else startService(s);setMessage("已授权，正在启动语音识别与翻译…");}else setMessage("已取消系统捕获授权");}}
+    @Override protected void onActivityResult(int r,int c,Intent d){super.onActivityResult(r,c,d);if(r==REQUEST_MEDIA_PROJECTION){if(c==RESULT_OK&&d!=null){Intent s=new Intent(this,AudioCaptureService.class).setAction(AudioCaptureService.ACTION_START);s.putExtra(AudioCaptureService.EXTRA_RESULT_CODE,c);s.putExtra(AudioCaptureService.EXTRA_RESULT_DATA,d);if(Build.VERSION.SDK_INT>=26)startForegroundService(s);else startService(s);setMessage("已授权，正在启动本地流式识别与翻译…");}else setMessage("已取消系统捕获授权");}}
     @Override protected void onResume(){super.onResume();updateStatus();}
     private void updateModuleStatus(){
         if(versionStatus==null || moduleStatus==null)return;
