@@ -122,5 +122,23 @@ public final class MainActivity extends Activity {
     @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==REQUEST_RECORD_AUDIO){if(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED)requestProjectionConsent();else setMessage("未获得录音权限");}}
     @Override protected void onActivityResult(int r,int c,Intent d){super.onActivityResult(r,c,d);if(r==REQUEST_MEDIA_PROJECTION){if(c==RESULT_OK&&d!=null){Intent s=new Intent(this,AudioCaptureService.class).setAction(AudioCaptureService.ACTION_START);s.putExtra(AudioCaptureService.EXTRA_RESULT_CODE,c);s.putExtra(AudioCaptureService.EXTRA_RESULT_DATA,d);if(Build.VERSION.SDK_INT>=26)startForegroundService(s);else startService(s);setMessage("已授权，正在启动语音识别与翻译…");}else setMessage("已取消系统捕获授权");}}
     @Override protected void onResume(){super.onResume();updateStatus();}
+    private void updateModuleStatus(){
+        if(versionStatus==null || moduleStatus==null)return;
+        try{
+            android.content.pm.PackageInfo info;
+            if(Build.VERSION.SDK_INT>=33) info=getPackageManager().getPackageInfo(getPackageName(),android.content.pm.PackageManager.PackageInfoFlags.of(0));
+            else info=getPackageManager().getPackageInfo(getPackageName(),0);
+            String version=info.versionName==null?"未知":info.versionName;
+            versionStatus.setText("APP 版本："+version+"（versionCode "+(Build.VERSION.SDK_INT>=28?info.getLongVersionCode():info.versionCode)+"）");
+        }catch(Exception e){versionStatus.setText("APP 版本：读取失败");}
+        android.content.SharedPreferences p=getSharedPreferences("status",MODE_PRIVATE);
+        long loaded=p.getLong("module_loaded_time",0);
+        String process=p.getString("module_process","");
+        if(loaded>0){
+            moduleStatus.setText("LSPosed 模块：曾收到加载记录\n进程："+(process.isEmpty()?"未知":process)+"\n记录时间："+DateFormat.getDateTimeInstance().format(new Date(loaded))+"\n注意：这不代表当前进程仍处于加载状态。");
+        }else{
+            moduleStatus.setText("LSPosed 模块：尚未收到加载记录\n请确认 LSPosed 已启用模块并勾选 TikTok 作用域，然后重新启动 TikTok。");
+        }
+    }
     private void updateStatus(){if(status==null)return;var p=getSharedPreferences("status",MODE_PRIVATE);long t=p.getLong("time",0);status.setText("运行事件："+p.getString("type","尚未收到")+"\n组件："+p.getString("owner","-")+"\n方法："+p.getString("method","-")+"\n时间："+(t==0?"-":DateFormat.getDateTimeInstance().format(new Date(t))));updateModuleStatus();var a=getSharedPreferences("audio",MODE_PRIVATE);audioStatus.setText("识别状态："+a.getString("status","尚未开始")+"\n"+a.getString("detail",""));var tr=getSharedPreferences("transcript",MODE_PRIVATE);transcript.setText("识别原文：\n"+tr.getString("text","等待主播讲话…")+"\n\n中文翻译：\n"+tr.getString("translated","等待翻译…"));}
 }
