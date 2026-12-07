@@ -36,8 +36,9 @@ public final class FloatingSubtitleService extends Service {
             originalSize=s.getInt("original_size",16);
             translatedSize=s.getInt("translated_size",21);
             originalView.setText(src);
-            translatedView.setText(zh.isEmpty()?"等待主播讲话…":zh);
+            translatedView.setText(zh);
             originalView.setVisibility(showOriginal&&!src.isEmpty()?View.VISIBLE:View.GONE);
+            translatedView.setVisibility(zh.isEmpty()?View.GONE:View.VISIBLE);
             applyStyle();
         }
         handler.postDelayed(this,350);
