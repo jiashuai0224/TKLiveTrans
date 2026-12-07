@@ -152,6 +152,8 @@ public final class AudioCaptureService extends Service {
     private void translateAndPublish(String text){
         try {
             String translated=TranslationClient.translate(this,text);
+            // Discard late results if a newer speaker sentence has already replaced this one.
+            if(!text.equals(getSharedPreferences("transcript",0).getString("last_text",""))) return;
             // Keep only the latest translated sentence, never append a running transcript.
             getSharedPreferences("transcript",0).edit()
                     .putString("translated",translated).putString("last_translation",translated).apply();
