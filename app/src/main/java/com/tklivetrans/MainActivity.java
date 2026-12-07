@@ -8,95 +8,110 @@ import android.media.projection.MediaProjectionManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.ViewGroup;
-import android.widget.Button;
-import android.widget.EditText;
-import android.widget.LinearLayout;
-import android.widget.TextView;
+import android.widget.*;
 import java.text.DateFormat;
 import java.util.Date;
 
 public final class MainActivity extends Activity {
-    private static final int REQUEST_MEDIA_PROJECTION = 4201, REQUEST_RECORD_AUDIO = 4202;
-    private TextView status, audioStatus, transcript;
-    private EditText apiKey;
+    private static final int REQUEST_MEDIA_PROJECTION=4201, REQUEST_RECORD_AUDIO=4202;
+    private TextView status,audioStatus,transcript;
+    private EditText apiKey,endpoint,translationKey,testText;
+    private Spinner provider;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(24, 24, 24, 24);
+        ScrollView scroll=new ScrollView(this);
+        LinearLayout root=new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setPadding(24,24,24,24);
+        scroll.addView(root);
 
-        TextView title = new TextView(this); title.setText("TKLiveTrans · ASR Test 0.3"); title.setTextSize(23); root.addView(title);
-        TextView desc = new TextView(this);
-        desc.setText("第三阶段：免费在线多语言语音识别\n识别服务：Groq Whisper Large v3（自动检测语言）\n每约 8 秒发送一段直播音频用于识别；音频不会写入本地文件。识别请求会发送到 Groq。\n\n先在 Groq 控制台创建 API Key，再粘贴到下面。免费额度和限制以服务商账户页面为准。");
-        desc.setTextSize(15); desc.setPadding(0, 16, 0, 12); root.addView(desc);
+        TextView title=new TextView(this); title.setText("TKLiveTrans · 实时翻译测试"); title.setTextSize(23); root.addView(title);
+        TextView desc=new TextView(this);
+        desc.setText("语音识别：Groq Whisper Large v3（自动检测语言）\n每约 8 秒上传一段音频识别。音频会发送给 Groq。\n翻译：可切换 LibreTranslate / MyMemory。");
+        desc.setTextSize(14); desc.setPadding(0,12,0,12); root.addView(desc);
 
-        apiKey = new EditText(this); apiKey.setSingleLine(true); apiKey.setHint("粘贴 Groq API Key（gsk_...）"); apiKey.setInputType( android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        try { String saved = ApiKeyStore.load(this); if (!saved.isEmpty()) apiKey.setText(saved); } catch (Exception ignored) {}
-        root.addView(apiKey, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        addLabel(root,"Groq Whisper API Key");
+        apiKey=new EditText(this); apiKey.setSingleLine(true); apiKey.setHint("gsk_..."); apiKey.setInputType( android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        try {String saved=ApiKeyStore.load(this); if(!saved.isEmpty())apiKey.setText(saved);}catch(Exception ignored){}
+        root.addView(apiKey,match());
 
-        Button save = new Button(this); save.setText("加密保存 API Key"); save.setOnClickListener(v -> {
-            String k = apiKey.getText().toString().trim();
-            if (!k.startsWith("gsk_")) { audioStatus.setText("请检查 API Key 格式"); return; }
-            try { ApiKeyStore.save(this, k); audioStatus.setText("API Key 已使用 Android Keystore 加密保存"); }
-            catch (Exception e) { audioStatus.setText("保存失败：" + e.getMessage()); }
-        }); root.addView(save);
+        addLabel(root,"翻译源");
+        provider=new Spinner(this);
+        provider.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{TranslationClient.LIBRE,TranslationClient.MYMEMORY}));
+        root.addView(provider,match());
 
-        Button start = new Button(this); start.setText("授权并开始实时识别"); start.setOnClickListener(v -> {
-            try { String k=apiKey.getText().toString().trim(); if (k.startsWith("gsk_")) ApiKeyStore.save(this,k); }
-            catch(Exception e) { audioStatus.setText("API Key 保存失败：" + e.getMessage()); return; }
-            beginPermissionFlow();
-        }); root.addView(start);
+        addLabel(root,"LibreTranslate 服务地址（自建实例无需 API Key）");
+        endpoint=new EditText(this); endpoint.setSingleLine(true); endpoint.setHint("https://你的翻译服务器地址");
+        root.addView(endpoint,match());
+        addLabel(root,"LibreTranslate API Key（可选；官方托管服务需要）");
+        translationKey=new EditText(this); translationKey.setSingleLine(true); translationKey.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        root.addView(translationKey,match());
 
-        Button stop = new Button(this); stop.setText("停止采集和识别"); stop.setOnClickListener(v -> {
-            Intent i=new Intent(this,AudioCaptureService.class); i.setAction(AudioCaptureService.ACTION_STOP); startService(i);
-            audioStatus.setText("正在停止…");
-        }); root.addView(stop);
+        addLabel(root,"测试文本");
+        testText=new EditText(this); testText.setText("안녕하세요. 오늘 방송에 와 주셔서 감사합니다."); testText.setMinLines(2);
+        root.addView(testText,match());
+        Button saveTranslation=new Button(this); saveTranslation.setText("保存翻译设置");
+        saveTranslation.setOnClickListener(v->saveTranslationSettings()); root.addView(saveTranslation);
+        Button test=new Button(this); test.setText("测试翻译（韩语/英语 → 中文）");
+        test.setOnClickListener(v->testTranslation()); root.addView(test);
 
-        audioStatus = new TextView(this); audioStatus.setTextSize(16); audioStatus.setPadding(0,12,0,12); root.addView(audioStatus);
-        transcript = new TextView(this); transcript.setTextSize(16); transcript.setText("识别文本将在这里显示"); root.addView(transcript);
-        status = new TextView(this); status.setTextSize(13); status.setPadding(0,16,0,0); root.addView(status);
-        Button refresh = new Button(this); refresh.setText("刷新状态和识别文本"); refresh.setOnClickListener(v -> updateStatus()); root.addView(refresh);
-        setContentView(root); updateStatus();
+        Button save=new Button(this); save.setText("加密保存 Groq API Key");
+        save.setOnClickListener(v->{String k=apiKey.getText().toString().trim(); if(!k.startsWith("gsk_")){audioStatus.setText("请检查 Groq API Key");return;} try{ApiKeyStore.save(this,k);audioStatus.setText("Groq API Key 已加密保存");}catch(Exception e){audioStatus.setText("保存失败："+e.getMessage());}});
+        root.addView(save);
+
+        Button start=new Button(this); start.setText("授权并开始实时识别 + 翻译");
+        start.setOnClickListener(v->{try{String k=apiKey.getText().toString().trim();if(k.startsWith("gsk_"))ApiKeyStore.save(this,k);saveTranslationSettings();}catch(Exception e){audioStatus.setText("设置保存失败："+e.getMessage());return;}beginPermissionFlow();}); root.addView(start);
+        Button stop=new Button(this); stop.setText("停止采集和识别");
+        stop.setOnClickListener(v->{Intent i=new Intent(this,AudioCaptureService.class);i.setAction(AudioCaptureService.ACTION_STOP);startService(i);audioStatus.setText("正在停止…");});root.addView(stop);
+
+        audioStatus=new TextView(this);audioStatus.setTextSize(15);audioStatus.setPadding(0,12,0,12);root.addView(audioStatus);
+        transcript=new TextView(this);transcript.setTextSize(16);root.addView(transcript);
+        status=new TextView(this);status.setTextSize(13);status.setPadding(0,16,0,0);root.addView(status);
+        Button refresh=new Button(this);refresh.setText("刷新状态和识别文本");refresh.setOnClickListener(v->updateStatus());root.addView(refresh);
+        setContentView(scroll);
+        loadTranslationSettings(); updateStatus();
     }
 
-    private void beginPermissionFlow() {
-        if (Build.VERSION.SDK_INT < 29) { audioStatus.setText("需要 Android 10 或更高版本"); return; }
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQUEST_RECORD_AUDIO); return;
-        }
+    private LinearLayout.LayoutParams match(){return new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);}
+    private void addLabel(LinearLayout root,String text){TextView t=new TextView(this);t.setText(text);t.setPadding(0,12,0,4);root.addView(t);}
+    private void loadTranslationSettings(){
+        var p=getSharedPreferences("translation",MODE_PRIVATE);
+        String selected=p.getString("provider",TranslationClient.LIBRE);
+        provider.setSelection(TranslationClient.MYMEMORY.equals(selected)?1:0);
+        endpoint.setText(p.getString("endpoint","https://libretranslate.com"));
+        translationKey.setText(p.getString("api_key",""));
+    }
+    private void saveTranslationSettings(){
+        String selected=provider.getSelectedItem().toString();
+        getSharedPreferences("translation",MODE_PRIVATE).edit()
+                .putString("provider",selected).putString("endpoint",endpoint.getText().toString().trim())
+                .putString("api_key",translationKey.getText().toString().trim()).putString("target","zh").apply();
+        audioStatus.setText("翻译设置已保存："+selected);
+    }
+    private void testTranslation(){
+        saveTranslationSettings();
+        String sample=testText.getText().toString().trim();
+        if(sample.isEmpty()){audioStatus.setText("请先输入测试文本");return;}
+        audioStatus.setText("正在请求翻译服务…");
+        new Thread(()->{try{String result=TranslationClient.test(this,sample);runOnUiThread(()->audioStatus.setText("翻译测试成功：\n"+result));}
+            catch(Exception e){runOnUiThread(()->audioStatus.setText("翻译测试失败：\n"+e.getClass().getSimpleName()+": "+e.getMessage()));}},"TKLT-Translate-Test").start();
+    }
+
+    private void beginPermissionFlow(){
+        if(Build.VERSION.SDK_INT<29){audioStatus.setText("需要 Android 10 或更高版本");return;}
+        if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},REQUEST_RECORD_AUDIO);return;}
         requestProjectionConsent();
     }
-    private void requestProjectionConsent() {
-        MediaProjectionManager m=(MediaProjectionManager)getSystemService(MEDIA_PROJECTION_SERVICE);
-        startActivityForResult(m.createScreenCaptureIntent(),REQUEST_MEDIA_PROJECTION);
-    }
-    @Override public void onRequestPermissionsResult(int r,String[] p,int[] g) {
-        super.onRequestPermissionsResult(r,p,g);
-        if(r==REQUEST_RECORD_AUDIO) { if(g.length>0 && g[0]==PackageManager.PERMISSION_GRANTED) requestProjectionConsent(); else audioStatus.setText("未获得录音权限"); }
-    }
-    @Override protected void onActivityResult(int r,int c,Intent d) {
-        super.onActivityResult(r,c,d);
-        if(r==REQUEST_MEDIA_PROJECTION) {
-            if(c==RESULT_OK && d!=null) {
-                Intent s=new Intent(this,AudioCaptureService.class).setAction(AudioCaptureService.ACTION_START);
-                s.putExtra(AudioCaptureService.EXTRA_RESULT_CODE,c); s.putExtra(AudioCaptureService.EXTRA_RESULT_DATA,d);
-                if(Build.VERSION.SDK_INT>=26) startForegroundService(s); else startService(s);
-                audioStatus.setText("已授权，正在启动采集和在线识别");
-            } else audioStatus.setText("已取消系统捕获授权");
-        }
-    }
+    private void requestProjectionConsent(){MediaProjectionManager m=(MediaProjectionManager)getSystemService(MEDIA_PROJECTION_SERVICE);startActivityForResult(m.createScreenCaptureIntent(),REQUEST_MEDIA_PROJECTION);}
+    @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==REQUEST_RECORD_AUDIO){if(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED)requestProjectionConsent();else audioStatus.setText("未获得录音权限");}}
+    @Override protected void onActivityResult(int r,int c,Intent d){super.onActivityResult(r,c,d);if(r==REQUEST_MEDIA_PROJECTION){if(c==RESULT_OK&&d!=null){Intent s=new Intent(this,AudioCaptureService.class).setAction(AudioCaptureService.ACTION_START);s.putExtra(AudioCaptureService.EXTRA_RESULT_CODE,c);s.putExtra(AudioCaptureService.EXTRA_RESULT_DATA,d);if(Build.VERSION.SDK_INT>=26)startForegroundService(s);else startService(s);audioStatus.setText("已授权，正在启动采集、识别和翻译");}else audioStatus.setText("已取消系统捕获授权");}}
     @Override protected void onResume(){super.onResume();updateStatus();}
-    private void updateStatus() {
+    private void updateStatus(){
         if(status==null)return;
-        var p=getSharedPreferences("status",MODE_PRIVATE);
-        long t=p.getLong("time",0);
-        status.setText("直播间事件："+p.getString("type","尚未收到")+
-                "\n类："+p.getString("owner","-")+"\n方法："+p.getString("method","-")+
-                "\n时间："+(t==0?"-":DateFormat.getDateTimeInstance().format(new Date(t))));
+        var p=getSharedPreferences("status",MODE_PRIVATE);long t=p.getLong("time",0);
+        status.setText("直播间事件："+p.getString("type","尚未收到")+"\n类："+p.getString("owner","-")+"\n方法："+p.getString("method","-")+"\n时间："+(t==0?"-":DateFormat.getDateTimeInstance().format(new Date(t))));
         var a=getSharedPreferences("audio",MODE_PRIVATE);
-        audioStatus.setText("音频/识别状态："+a.getString("status","尚未开始")+
-                "\n"+a.getString("detail","")+"\nRMS："+a.getLong("rms",0));
-        transcript.setText("最近识别内容：\n"+getSharedPreferences("transcript",MODE_PRIVATE).getString("text","等待主播讲话…"));
+        audioStatus.setText("音频/识别状态："+a.getString("status","尚未开始")+"\n"+a.getString("detail","")+"\nRMS："+a.getLong("rms",0));
+        var tr=getSharedPreferences("transcript",MODE_PRIVATE);
+        transcript.setText("识别原文：\n"+tr.getString("text","等待主播讲话…")+"\n\n中文翻译：\n"+tr.getString("translated","等待翻译…"));
     }
 }
