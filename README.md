@@ -1,40 +1,32 @@
-# TKLiveTrans — TikTok Live Translator prototype
+# TKLiveTrans — TikTok Live Translator
 
-当前交付是**第一阶段源码原型**，不是可直接安装的 APK。目标 TikTok：国际版 48.0.4，包名 `com.zhiliaoapp.musically`。
+面向 TikTok 国际版 48.0.4 的 Android + LSPosed 直播字幕工具。
 
-## 已从用户提供的 .apks 静态确认的内容
+## 当前版本能力
 
-- 包内 `base.apk` 字符串包含版本 `48.0.4` 和包名 `com.zhiliaoapp.musically`。
-- 发现直播 Activity：`com.ss.android.ugc.aweme.live.LivePlayActivity`。
-- 发现直播播放 Fragment：`com.bytedance.android.livesdk.chatroom.ui.LivePlayFragment`。
-- 发现直播容器 Fragment：`com.bytedance.android.livesdk.LiveRoomFragment`。
-- 发现播放器类：`com.ss.ttvideo.TTKPlayerV2`。
-- `.apks` 中包含 `split_df_live_cast`、`split_df_live_cmaf`、`split_df_live_p2p`、`split_df_live_quic`、`split_df_live_rtmglobal` 等直播相关 split。
-
-这些是静态包分析结果，不代表已在真机验证 Hook 点，也不能据此断定 TikTok 允许 Android Playback Capture。
-
-## 原型做什么
-
-- 在 TikTok 进程中 Hook `Instrumentation.callActivityOnResume/Pause`，识别 `LivePlayActivity` 前后台变化。
-- 尝试 Hook `LivePlayFragment` 的 `onResume/onPause/onReveal/onConceal/startRoom/endRoom`。
-- 尝试 Hook `LiveRoomFragment` 的 `onResume/onPause/setup`。
-- 将检测事件通过显式包广播发送给配套 APK。
-- 配套 APK 展示最近一次检测事件。
-
-## 构建
-
-使用 Android Studio 打开项目根目录。安装 Android SDK 35、JDK 17。构建 `app` 的 debug APK。依赖 Xposed API 82（编译期依赖）。
-
-安装 APK 后，在 LSPosed 中启用 TKLiveTrans，并将作用域勾选为 TikTok，然后重启 TikTok。
-
-## 下一步
-
-1. 在真机上查看 LSPosed 日志，验证 Activity / Fragment Hook 是否命中。
-2. 记录滑动到下一位主播时触发的事件顺序，并定位 roomId 字段。
-3. 单独制作 MediaProjection + AudioPlaybackCapture 诊断流程，确认 TikTok 播放音频是否允许被系统捕获。
-4. 如果系统捕获被 TikTok 禁止，再基于播放器链路评估进程内 PCM Hook；静态字符串 `TTKPlayerV2` 还不足以确定可用的 PCM 回调。
-5. 音频通路稳定后再接入离线/免费优先 ASR 与翻译服务、字幕 UI。
+- 在 Android 10+ 上尝试通过 MediaProjection / AudioPlaybackCapture 捕获直播播放音频。
+- 使用 Groq Whisper large-v3 自动识别语种，再通过 Google 翻译接口翻译为简体中文。
+- 通过独立悬浮窗显示字幕，可拖动位置；原文默认隐藏，字幕外观在 APP 内设置。
+- 每次新识别结果直接覆盖上一条原文；新翻译到达后覆盖上一条中文，不累积保存字幕历史。
+- 没有可显示的翻译时隐藏字幕文字，不在直播画面上显示“等待识别”“过滤音乐”等状态提示。
+- 识别环节采用人声优先提示词、简单音频特征门控和 Whisper 片段置信度过滤，尽量减少背景音乐/歌词误识别。
 
 ## 重要限制
 
-目前没有音频采集、语音识别、翻译、悬浮字幕功能。Fragment 方法 Hook 是基于静态字符串线索的候选点，必须通过目标设备运行日志验证。不要将本原型当作已完成的直播翻译工具。
+- 当前识别仍是 Groq Whisper 云端分段识别（约 4 秒音频片段），不是手机本地真正流式识别；需要网络和用户自己的 Groq API Key。
+- 音乐/歌词过滤属于启发式抑制，不是人声与音乐的可靠分离。主播和歌声重叠时仍可能误识别歌词。
+- AudioPlaybackCapture 是否能捕获 TikTok 的声音取决于 Android 系统与目标应用的音频策略，必须在目标手机实测。
+- LSPosed Hook 的直播页面检测点仍需在 TikTok 48.0.4 真机验证；它不等于音频捕获成功。
+- 当前 APK 是调试构建，尚未完成对所有 Android 设备的兼容性验证。
+
+## 构建
+
+GitHub Actions 工作流 **Build TKLiveTrans APK** 使用 JDK 17、Android SDK 35 和 Gradle 8.7 构建 debug APK，并上传为 `TKLiveTrans-debug-apk` 工件。
+
+## 安装与使用
+
+1. 安装 APK。
+2. 在 LSPosed 中启用 TKLiveTrans，并将 TikTok 加入作用域。
+3. 在 APP 中配置 Groq API Key（不要把密钥发给他人或贴到公开截图）。
+4. 允许悬浮窗权限；开始识别时按系统提示授权屏幕/音频捕获。
+5. 显示悬浮字幕后打开 TikTok 直播间。字幕只呈现识别到的主播语音翻译内容。
