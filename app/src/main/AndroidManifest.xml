@@ -16,6 +16,7 @@
         <receiver android:name=".EventReceiver" android:exported="true">
             <intent-filter><action android:name="com.tklivetrans.EVENT" /></intent-filter>
         </receiver>
+        <service android:name=".FloatingSubtitleService" android:exported="false" />
         <service android:name=".AudioCaptureService" android:exported="false" android:foregroundServiceType="mediaProjection" />
     </application>
 </manifest>
