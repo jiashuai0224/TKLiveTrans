@@ -20,7 +20,7 @@ public final class FloatingSubtitleService extends Service {
     private WindowManager.LayoutParams params;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private float downX,downY,startX,startY;
-    private boolean showOriginal=false, toolbarVisible=false;
+    private boolean showOriginal=false, toolbarVisible=true;
     private final int[] colors={Color.WHITE,Color.YELLOW,Color.CYAN,0xFF7CFC00,0xFFFF8C00,0xFFFF69B4,0xFFFF5555};
     private int originalColor=Color.WHITE, translatedColor=Color.WHITE;
     private int colorTarget=1;
@@ -53,10 +53,9 @@ public final class FloatingSubtitleService extends Service {
         translatedView=new TextView(this);translatedView.setTextColor(translatedColor);translatedView.setTextSize(translatedSize);translatedView.setGravity(Gravity.CENTER);translatedView.setTypeface(Typeface.DEFAULT,Typeface.BOLD);translatedView.setShadowLayer(4f,1f,2f,Color.BLACK);translatedView.setMaxLines(3);
         captions.addView(originalView,new LinearLayout.LayoutParams(-1,-2));captions.addView(translatedView,new LinearLayout.LayoutParams(-1,-2));container.addView(captions,new LinearLayout.LayoutParams(-1,-2));
         toolbar=new TextView(this);toolbar.setText("原文  |  中文颜色  |  原文颜色  |  字号 − / +  |  关闭");toolbar.setTextColor(Color.WHITE);toolbar.setTextSize(12);toolbar.setPadding(12,8,12,8);
-        GradientDrawable bg=new GradientDrawable();bg.setColor(0xAA222222);bg.setCornerRadius(18);toolbar.setBackground(bg);toolbar.setVisibility(View.GONE);container.addView(toolbar,new LinearLayout.LayoutParams(-2,-2));
+        GradientDrawable bg=new GradientDrawable();bg.setColor(0xAA222222);bg.setCornerRadius(18);toolbar.setBackground(bg);toolbar.setVisibility(View.VISIBLE);container.addView(toolbar,new LinearLayout.LayoutParams(-2,-2));
         toolbar.setOnClickListener(v->showSettingsMenu());
         captions.setOnTouchListener(this::dragTouch);
-        captions.setOnClickListener(v->{toolbarVisible=!toolbarVisible;toolbar.setVisibility(toolbarVisible?View.VISIBLE:View.GONE);});
         int type=Build.VERSION.SDK_INT>=26?WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY:WindowManager.LayoutParams.TYPE_PHONE;
         params=new WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT,WindowManager.LayoutParams.WRAP_CONTENT,type,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,PixelFormat.TRANSLUCENT);
         params.gravity=Gravity.TOP|Gravity.LEFT;params.x=30;params.y=500;
@@ -66,7 +65,7 @@ public final class FloatingSubtitleService extends Service {
         switch(e.getAction()){
             case MotionEvent.ACTION_DOWN:downX=e.getRawX();downY=e.getRawY();startX=params.x;startY=params.y;return true;
             case MotionEvent.ACTION_MOVE:params.x=startX+(int)(e.getRawX()-downX);params.y=startY+(int)(e.getRawY()-downY);try{wm.updateViewLayout(root,params);}catch(Exception ignored){}return true;
-            case MotionEvent.ACTION_UP:return true;
+            case MotionEvent.ACTION_UP:if(Math.abs(e.getRawX()-downX)<10&&Math.abs(e.getRawY()-downY)<10){toolbarVisible=!toolbarVisible;toolbar.setVisibility(toolbarVisible?View.VISIBLE:View.GONE);}return true;
         }return true;
     }
     private void showSettingsMenu(){
