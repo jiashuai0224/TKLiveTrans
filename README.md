@@ -1,32 +1,30 @@
-# TKLiveTrans — TikTok Live Translator
+# TKLiveTrans
 
-面向 TikTok 国际版 48.0.4 的 Android + LSPosed 直播字幕工具。
+TikTok Live Translator: LSPosed module + Android companion app.
 
-## 当前版本能力
+## Current implementation
 
-- 在 Android 10+ 上尝试通过 MediaProjection / AudioPlaybackCapture 捕获直播播放音频。
-- 使用 Groq Whisper large-v3 自动识别语种，再通过 Google 翻译接口翻译为简体中文。
-- 通过独立悬浮窗显示字幕，可拖动位置；原文默认隐藏，字幕外观在 APP 内设置。
-- 每次新识别结果直接覆盖上一条原文；新翻译到达后覆盖上一条中文，不累积保存字幕历史。
-- 没有可显示的翻译时隐藏字幕文字，不在直播画面上显示“等待识别”“过滤音乐”等状态提示。
-- 识别环节采用人声优先提示词、简单音频特征门控和 Whisper 片段置信度过滤，尽量减少背景音乐/歌词误识别。
+- Android 10+ playback audio capture through `AudioPlaybackCapture`.
+- Local streaming speech recognition powered by sherpa-onnx Java API (CPU).
+- Initial downloadable streaming model packs:
+  - Chinese + English bilingual Zipformer.
+  - Korean Zipformer.
+- First use downloads the selected model pack from the official sherpa-onnx GitHub release and installs it under the app's private files directory. The model is not bundled in the APK.
+- Google Translate's public web endpoint is used for Chinese translation; translation therefore still requires an Internet connection.
+- Live captions overwrite the previous utterance. Late translations are discarded if a newer utterance has arrived.
+- Floating subtitle view displays only actual subtitle text; model download/recognition/filter status is kept out of the live overlay.
 
-## 重要限制
+## Important limitations
 
-- 当前识别仍是 Groq Whisper 云端分段识别（约 4 秒音频片段），不是手机本地真正流式识别；需要网络和用户自己的 Groq API Key。
-- 音乐/歌词过滤属于启发式抑制，不是人声与音乐的可靠分离。主播和歌声重叠时仍可能误识别歌词。
-- AudioPlaybackCapture 是否能捕获 TikTok 的声音取决于 Android 系统与目标应用的音频策略，必须在目标手机实测。
-- LSPosed Hook 的直播页面检测点仍需在 TikTok 48.0.4 真机验证；它不等于音频捕获成功。
-- 当前 APK 是调试构建，尚未完成对所有 Android 设备的兼容性验证。
+- This first local-ASR integration supports only the language models listed above. Select the model matching the host's spoken language; there is no automatic multilingual model selection yet.
+- The first model download can be large and should be done on Wi-Fi.
+- Real-time speed, heat, memory use, and accuracy must be tested on the target phone. Older devices may need a smaller model or fewer CPU threads.
+- VAD and true music/vocal source separation are not integrated yet. Streaming ASR can still recognize lyrics or background voices, especially when they overlap with the host.
+- Audio capture depends on TikTok's Android playback-capture policy and may be unavailable for protected audio.
+- LSPosed/TikTok compatibility still needs device-side testing.
 
-## 构建
+## Build
 
-GitHub Actions 工作流 **Build TKLiveTrans APK** 使用 JDK 17、Android SDK 35 和 Gradle 8.7 构建 debug APK，并上传为 `TKLiveTrans-debug-apk` 工件。
+GitHub Actions workflow: `.github/workflows/build-apk.yml`.
 
-## 安装与使用
-
-1. 安装 APK。
-2. 在 LSPosed 中启用 TKLiveTrans，并将 TikTok 加入作用域。
-3. 在 APP 中配置 Groq API Key（不要把密钥发给他人或贴到公开截图）。
-4. 允许悬浮窗权限；开始识别时按系统提示授权屏幕/音频捕获。
-5. 显示悬浮字幕后打开 TikTok 直播间。字幕只呈现识别到的主播语音翻译内容。
+The app uses sherpa-onnx Android Java package from JitPack and Apache Commons Compress to install the downloaded model archive.
