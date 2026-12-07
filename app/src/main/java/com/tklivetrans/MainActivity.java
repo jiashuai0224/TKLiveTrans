@@ -16,7 +16,6 @@ public final class MainActivity extends Activity {
     private static final int REQUEST_MEDIA_PROJECTION=4201, REQUEST_RECORD_AUDIO=4202;
     private TextView status,audioStatus,transcript;
     private EditText apiKey,testText;
-    private Spinner provider;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -26,7 +25,7 @@ public final class MainActivity extends Activity {
 
         TextView title=new TextView(this); title.setText("TKLiveTrans · 实时翻译测试"); title.setTextSize(23); root.addView(title);
         TextView desc=new TextView(this);
-        desc.setText("语音识别：Groq Whisper Large v3（自动检测语言）\\n每约 8 秒上传一段音频识别。音频会发送给 Groq。\\n翻译：Google 翻译免 Key 接口；MyMemory 作为备用。");
+        desc.setText("语音识别：Groq Whisper Large v3（自动检测语言）\n每约 8 秒上传一段音频识别。音频会发送给 Groq。\n翻译：Google 翻译免 Key 接口，自动检测原文并翻译为简体中文。");
         desc.setTextSize(14); desc.setPadding(0,12,0,12); root.addView(desc);
 
         addLabel(root,"Groq Whisper API Key");
@@ -34,20 +33,14 @@ public final class MainActivity extends Activity {
         try {String saved=ApiKeyStore.load(this); if(!saved.isEmpty())apiKey.setText(saved);}catch(Exception ignored){}
         root.addView(apiKey,match());
 
-        addLabel(root,"翻译源");
-        provider=new Spinner(this);
-        provider.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{TranslationClient.GOOGLE,TranslationClient.MYMEMORY}));
-        root.addView(provider,match());
-
-        TextView providerNote=new TextView(this);
-        providerNote.setText("Google 翻译免 Key 测试接口，无需填写密钥；属于非官方接口，可能限流或变更。");
-        providerNote.setTextSize(13); providerNote.setPadding(0,4,0,8); root.addView(providerNote);
+        addLabel(root,"翻译服务");
+        TextView providerInfo=new TextView(this);
+        providerInfo.setText("Google 翻译（免 Key）\n自动检测韩语、英语等语言，统一翻译为简体中文。无需填写翻译密钥。该接口为非官方接口，可能限流或变更。");
+        providerInfo.setTextSize(14); providerInfo.setPadding(0,4,0,8); root.addView(providerInfo);
 
         addLabel(root,"测试文本");
         testText=new EditText(this); testText.setText("안녕하세요. 오늘 방송에 와 주셔서 감사합니다."); testText.setMinLines(2);
         root.addView(testText,match());
-        Button saveTranslation=new Button(this); saveTranslation.setText("保存翻译设置");
-        saveTranslation.setOnClickListener(v->saveTranslationSettings()); root.addView(saveTranslation);
         Button test=new Button(this); test.setText("测试翻译（韩语/英语 → 中文）");
         test.setOnClickListener(v->testTranslation()); root.addView(test);
 
@@ -71,23 +64,21 @@ public final class MainActivity extends Activity {
     private LinearLayout.LayoutParams match(){return new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);}
     private void addLabel(LinearLayout root,String text){TextView t=new TextView(this);t.setText(text);t.setPadding(0,12,0,4);root.addView(t);}
     private void loadTranslationSettings(){
-        var p=getSharedPreferences("translation",MODE_PRIVATE);
-        String selected=p.getString("provider",TranslationClient.GOOGLE);
-        provider.setSelection(TranslationClient.MYMEMORY.equals(selected)?1:0);
+        getSharedPreferences("translation",MODE_PRIVATE).edit()
+                .putString("target","zh-CN").remove("provider").apply();
     }
     private void saveTranslationSettings(){
-        String selected=provider.getSelectedItem().toString();
         getSharedPreferences("translation",MODE_PRIVATE).edit()
-                .putString("provider",selected).putString("target","zh-CN").apply();
-        audioStatus.setText("翻译设置已保存："+selected);
+                .putString("target","zh-CN").remove("provider").apply();
+        audioStatus.setText("翻译服务已固定为 Google 翻译，目标语言：简体中文");
     }
     private void testTranslation(){
         saveTranslationSettings();
         String sample=testText.getText().toString().trim();
         if(sample.isEmpty()){audioStatus.setText("请先输入测试文本");return;}
-        audioStatus.setText("正在请求翻译服务…");
-        new Thread(()->{try{String result=TranslationClient.test(this,sample);runOnUiThread(()->audioStatus.setText("翻译测试成功：\\n"+result));}
-            catch(Exception e){runOnUiThread(()->audioStatus.setText("翻译测试失败：\\n"+e.getClass().getSimpleName()+": "+e.getMessage()));}},"TKLT-Translate-Test").start();
+        audioStatus.setText("正在请求 Google 翻译…");
+        new Thread(()->{try{String result=TranslationClient.test(this,sample);runOnUiThread(()->audioStatus.setText("翻译测试成功：\n"+result));}
+            catch(Exception e){runOnUiThread(()->audioStatus.setText("Google 翻译失败：\n"+e.getClass().getSimpleName()+": "+e.getMessage()));}},"TKLT-Translate-Test").start();
     }
 
     private void beginPermissionFlow(){
@@ -102,10 +93,10 @@ public final class MainActivity extends Activity {
     private void updateStatus(){
         if(status==null)return;
         var p=getSharedPreferences("status",MODE_PRIVATE);long t=p.getLong("time",0);
-        status.setText("直播间事件："+p.getString("type","尚未收到")+"\\n类："+p.getString("owner","-")+"\\n方法："+p.getString("method","-")+"\\n时间："+(t==0?"-":DateFormat.getDateTimeInstance().format(new Date(t))));
+        status.setText("直播间事件："+p.getString("type","尚未收到")+"\n类："+p.getString("owner","-")+"\n方法："+p.getString("method","-")+"\n时间："+(t==0?"-":DateFormat.getDateTimeInstance().format(new Date(t))));
         var a=getSharedPreferences("audio",MODE_PRIVATE);
-        audioStatus.setText("音频/识别状态："+a.getString("status","尚未开始")+"\\n"+a.getString("detail","")+"\\nRMS："+a.getLong("rms",0));
+        audioStatus.setText("音频/识别状态："+a.getString("status","尚未开始")+"\n"+a.getString("detail","")+"\nRMS："+a.getLong("rms",0));
         var tr=getSharedPreferences("transcript",MODE_PRIVATE);
-        transcript.setText("识别原文：\\n"+tr.getString("text","等待主播讲话…")+"\\n\\n中文翻译：\\n"+tr.getString("translated","等待翻译…"));
+        transcript.setText("识别原文：\n"+tr.getString("text","等待主播讲话…")+"\n\n中文翻译：\n"+tr.getString("translated","等待翻译…"));
     }
 }
