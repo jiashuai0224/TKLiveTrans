@@ -16,6 +16,11 @@ public final class MainActivity extends Activity {
     private static final int REQUEST_MEDIA_PROJECTION=4201, REQUEST_RECORD_AUDIO=4202;
     private TextView status,audioStatus,transcript;
     private EditText apiKey,testText;
+    private CheckBox showOriginalSetting;
+    private Spinner originalColorSetting, translatedColorSetting;
+    private SeekBar originalSizeSetting, translatedSizeSetting;
+    private static final String[] COLOR_NAMES={"白色","黄色","青色","绿色","橙色","粉色","红色"};
+    private static final int[] COLOR_VALUES={0xFFFFFFFF,0xFFFFFF00,0xFF00FFFF,0xFF7CFC00,0xFFFF8C00,0xFFFF69B4,0xFFFF5555};
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -53,7 +58,19 @@ public final class MainActivity extends Activity {
         Button stop=new Button(this); stop.setText("停止采集和识别");
         stop.setOnClickListener(v->{Intent i=new Intent(this,AudioCaptureService.class);i.setAction(AudioCaptureService.ACTION_STOP);startService(i);audioStatus.setText("正在停止…");});root.addView(stop);
 
-        Button showFloat=new Button(this); showFloat.setText("开启直播悬浮字幕");
+        addLabel(root,"悬浮字幕外观设置");
+        showOriginalSetting=new CheckBox(this); showOriginalSetting.setText("同时显示主播原文"); root.addView(showOriginalSetting);
+        addLabel(root,"中文字幕颜色");
+        translatedColorSetting=new Spinner(this); translatedColorSetting.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,COLOR_NAMES)); root.addView(translatedColorSetting);
+        addLabel(root,"原文颜色");
+        originalColorSetting=new Spinner(this); originalColorSetting.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,COLOR_NAMES)); root.addView(originalColorSetting);
+        addLabel(root,"中文字幕字号");
+        translatedSizeSetting=new SeekBar(this); translatedSizeSetting.setMax(22); root.addView(translatedSizeSetting);
+        addLabel(root,"原文字号");
+        originalSizeSetting=new SeekBar(this); originalSizeSetting.setMax(20); root.addView(originalSizeSetting);
+        Button saveSubtitleSettings=new Button(this); saveSubtitleSettings.setText("保存字幕外观设置"); saveSubtitleSettings.setOnClickListener(v->saveSubtitleSettings()); root.addView(saveSubtitleSettings);
+        loadSubtitleSettings();
+\n        Button showFloat=new Button(this); showFloat.setText("开启直播悬浮字幕");
         showFloat.setOnClickListener(v->{
             if(android.provider.Settings.canDrawOverlays(this)){
                 startService(new Intent(this,FloatingSubtitleService.class).setAction(FloatingSubtitleService.ACTION_SHOW));
@@ -72,9 +89,27 @@ public final class MainActivity extends Activity {
         status=new TextView(this);status.setTextSize(13);status.setPadding(0,16,0,0);root.addView(status);
         Button refresh=new Button(this);refresh.setText("刷新状态和识别文本");refresh.setOnClickListener(v->updateStatus());root.addView(refresh);
         setContentView(scroll);
-        loadTranslationSettings(); updateStatus();
+        loadTranslationSettings(); loadSubtitleSettings(); updateStatus();
     }
 
+    private void loadSubtitleSettings(){
+        var p=getSharedPreferences("subtitle_settings",MODE_PRIVATE);
+        showOriginalSetting.setChecked(p.getBoolean("show_original",false));
+        translatedColorSetting.setSelection(Math.max(0,colorIndex(p.getInt("translated_color",0xFFFFFFFF))));
+        originalColorSetting.setSelection(Math.max(0,colorIndex(p.getInt("original_color",0xFFFFFFFF))));
+        translatedSizeSetting.setProgress(Math.max(0,Math.min(22,p.getInt("translated_size",21)-14)));
+        originalSizeSetting.setProgress(Math.max(0,Math.min(20,p.getInt("original_size",16)-12)));
+    }
+    private int colorIndex(int color){for(int i=0;i<COLOR_VALUES.length;i++)if(COLOR_VALUES[i]==color)return i;return 0;}
+    private void saveSubtitleSettings(){
+        getSharedPreferences("subtitle_settings",MODE_PRIVATE).edit()
+            .putBoolean("show_original",showOriginalSetting.isChecked())
+            .putInt("translated_color",COLOR_VALUES[translatedColorSetting.getSelectedItemPosition()])
+            .putInt("original_color",COLOR_VALUES[originalColorSetting.getSelectedItemPosition()])
+            .putInt("translated_size",translatedSizeSetting.getProgress()+14)
+            .putInt("original_size",originalSizeSetting.getProgress()+12).apply();
+        audioStatus.setText("字幕设置已保存；悬浮字幕会自动应用新设置。");
+    }
     private LinearLayout.LayoutParams match(){return new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);}
     private void addLabel(LinearLayout root,String text){TextView t=new TextView(this);t.setText(text);t.setPadding(0,12,0,4);root.addView(t);}
     private void loadTranslationSettings(){
