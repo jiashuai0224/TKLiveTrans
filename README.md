@@ -34,3 +34,5 @@ The app uses sherpa-onnx Android Java package from JitPack and Apache Commons Co
 - The app lets the user choose between private internal app storage and the app-specific external storage directory (`Android/data/<package>/files/sherpa_models`). The exact resolved absolute path is displayed in the app.
 - Changing the storage location does not move existing model files; the selected model pack is downloaded again into the newly selected directory if it is not already present there.
 - When the user grants Android's “Display over other apps” permission in Settings and returns to the app, the pending floating-subtitle request is resumed automatically from `onResume()`; the user does not need to close and reopen the app.
+
+<!-- Re-trigger GitHub Actions build after queued runner delay; no application behavior change. -->
