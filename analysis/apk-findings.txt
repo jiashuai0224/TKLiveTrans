@@ -1,0 +1,9 @@
+TikTok 48.0.4 APK static inspection
+Package: com.zhiliaoapp.musically
+Version string: 48.0.4
+Candidate Activity: com.ss.android.ugc.aweme.live.LivePlayActivity
+Candidate player Fragment: com.bytedance.android.livesdk.chatroom.ui.LivePlayFragment
+Candidate room Fragment: com.bytedance.android.livesdk.LiveRoomFragment
+Candidate player implementation: com.ss.ttvideo.TTKPlayerV2
+Live-related splits: live_cast, live_cmaf, live_p2p, live_quic, live_rtmglobal
+No runtime/device validation performed.
