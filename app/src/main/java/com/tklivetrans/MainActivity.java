@@ -15,7 +15,7 @@ import java.util.Date;
 public final class MainActivity extends Activity {
     private static final int REQUEST_MEDIA_PROJECTION=4201, REQUEST_RECORD_AUDIO=4202;
     private TextView status,audioStatus,transcript;
-    private EditText apiKey,microsoftKey,microsoftRegion,testText;
+    private EditText apiKey,testText;
     private Spinner provider;
 
     @Override public void onCreate(Bundle state) {
@@ -26,7 +26,7 @@ public final class MainActivity extends Activity {
 
         TextView title=new TextView(this); title.setText("TKLiveTrans · 实时翻译测试"); title.setTextSize(23); root.addView(title);
         TextView desc=new TextView(this);
-        desc.setText("语音识别：Groq Whisper Large v3（自动检测语言）\\n每约 8 秒上传一段音频识别。音频会发送给 Groq。\\n翻译：Microsoft Translator（Azure 免费 F0 额度）或 MyMemory 备用。");
+        desc.setText("语音识别：Groq Whisper Large v3（自动检测语言）\\n每约 8 秒上传一段音频识别。音频会发送给 Groq。\\n翻译：Google 翻译免 Key 接口；MyMemory 作为备用。");
         desc.setTextSize(14); desc.setPadding(0,12,0,12); root.addView(desc);
 
         addLabel(root,"Groq Whisper API Key");
@@ -36,15 +36,12 @@ public final class MainActivity extends Activity {
 
         addLabel(root,"翻译源");
         provider=new Spinner(this);
-        provider.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{TranslationClient.MICROSOFT,TranslationClient.MYMEMORY}));
+        provider.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{TranslationClient.GOOGLE,TranslationClient.MYMEMORY}));
         root.addView(provider,match());
 
-        addLabel(root,"Microsoft Translator API Key（Azure 门户获取）");
-        microsoftKey=new EditText(this); microsoftKey.setSingleLine(true); microsoftKey.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        root.addView(microsoftKey,match());
-        addLabel(root,"Microsoft Translator 区域（单服务 Global 可留空；区域资源按门户填写）");
-        microsoftRegion=new EditText(this); microsoftRegion.setSingleLine(true); microsoftRegion.setHint("例如 westus2；Global 单服务资源留空");
-        root.addView(microsoftRegion,match());
+        TextView providerNote=new TextView(this);
+        providerNote.setText("Google 翻译免 Key 测试接口，无需填写密钥；属于非官方接口，可能限流或变更。");
+        providerNote.setTextSize(13); providerNote.setPadding(0,4,0,8); root.addView(providerNote);
 
         addLabel(root,"测试文本");
         testText=new EditText(this); testText.setText("안녕하세요. 오늘 방송에 와 주셔서 감사합니다."); testText.setMinLines(2);
@@ -75,16 +72,13 @@ public final class MainActivity extends Activity {
     private void addLabel(LinearLayout root,String text){TextView t=new TextView(this);t.setText(text);t.setPadding(0,12,0,4);root.addView(t);}
     private void loadTranslationSettings(){
         var p=getSharedPreferences("translation",MODE_PRIVATE);
-        String selected=p.getString("provider",TranslationClient.MICROSOFT);
+        String selected=p.getString("provider",TranslationClient.GOOGLE);
         provider.setSelection(TranslationClient.MYMEMORY.equals(selected)?1:0);
-        microsoftKey.setText(p.getString("microsoft_key",""));
-        microsoftRegion.setText(p.getString("microsoft_region",""));
     }
     private void saveTranslationSettings(){
         String selected=provider.getSelectedItem().toString();
         getSharedPreferences("translation",MODE_PRIVATE).edit()
-                .putString("provider",selected).putString("microsoft_key",microsoftKey.getText().toString().trim())
-                .putString("microsoft_region",microsoftRegion.getText().toString().trim()).putString("target","zh-Hans").apply();
+                .putString("provider",selected).putString("target","zh-CN").apply();
         audioStatus.setText("翻译设置已保存："+selected);
     }
     private void testTranslation(){
