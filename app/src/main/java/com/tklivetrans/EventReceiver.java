@@ -13,5 +13,11 @@ public final class EventReceiver extends BroadcastReceiver {
                 .putString("method", intent.getStringExtra("method"))
                 .putLong("time", intent.getLongExtra("time", 0L))
                 .apply();
+        if ("MODULE_LOADED".equals(intent.getStringExtra("type"))) {
+            context.getSharedPreferences("status", Context.MODE_PRIVATE).edit()
+                    .putLong("module_loaded_time", intent.getLongExtra("time", System.currentTimeMillis()))
+                    .putString("module_process", intent.getStringExtra("owner"))
+                    .apply();
+        }
     }
 }
