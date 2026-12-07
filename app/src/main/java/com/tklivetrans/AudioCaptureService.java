@@ -93,7 +93,7 @@ public final class AudioCaptureService extends Service {
                     String combinedZh=(oldZh.isEmpty()?"":oldZh+"\\n")+translated;
                     if(combinedZh.length()>4000)combinedZh=combinedZh.substring(combinedZh.length()-4000);
                     getSharedPreferences("transcript",0).edit().putString("translated",combinedZh).putString("last_translation",translated).apply();
-                    status("识别并翻译成功","原文："+text+"\\n中文："+translated,0);
+                    status("识别并翻译成功","原文："+text+"\n中文："+translated,0);
                 } catch(Exception translationError) {
                     status("识别成功，翻译失败",translationError.getClass().getSimpleName()+": "+translationError.getMessage(),0);
                 }
