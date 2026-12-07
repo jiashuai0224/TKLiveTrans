@@ -1,6 +1,5 @@
 package com.tklivetrans;
 
-import com.k2fsa.sherpa.onnx.FeatureConfig;
 import com.k2fsa.sherpa.onnx.OnlineModelConfig;
 import com.k2fsa.sherpa.onnx.OnlineRecognizer;
 import com.k2fsa.sherpa.onnx.OnlineRecognizerConfig;
@@ -20,27 +19,29 @@ public final class SherpaStreamingRecognizer implements AutoCloseable {
 
     public SherpaStreamingRecognizer(SherpaModelManager.ModelFiles files) {
         int threads = Math.max(1, Math.min(2, Runtime.getRuntime().availableProcessors() - 1));
-        OnlineTransducerModelConfig transducer = OnlineTransducerModelConfig.builder()
-                .setEncoder(files.encoder.getAbsolutePath())
-                .setDecoder(files.decoder.getAbsolutePath())
-                .setJoiner(files.joiner.getAbsolutePath())
-                .build();
-        OnlineModelConfig model = OnlineModelConfig.builder()
-                .setTransducer(transducer)
-                .setTokens(files.tokens.getAbsolutePath())
-                .setNumThreads(threads)
-                .setProvider("cpu")
-                .setDebug(false)
-                .build();
-        OnlineRecognizerConfig config = OnlineRecognizerConfig.builder()
-                .setFeatureConfig(FeatureConfig.builder().setSampleRate(16000).setFeatureDim(80).build())
-                .setOnlineModelConfig(model)
-                .setEnableEndpoint(true)
-                .setDecodingMethod("greedy_search")
-                .setMaxActivePaths(4)
-                .build();
-        recognizer = new OnlineRecognizer(config);
-        stream = recognizer.createStream();
+
+        OnlineTransducerModelConfig transducer = new OnlineTransducerModelConfig();
+        transducer.setEncoder(files.encoder.getAbsolutePath());
+        transducer.setDecoder(files.decoder.getAbsolutePath());
+        transducer.setJoiner(files.joiner.getAbsolutePath());
+
+        OnlineModelConfig model = new OnlineModelConfig();
+        model.setTransducer(transducer);
+        model.setTokens(files.tokens.getAbsolutePath());
+        model.setNumThreads(threads);
+        model.setProvider("cpu");
+        model.setModelType("zipformer");
+        model.setDebug(false);
+
+        OnlineRecognizerConfig config = new OnlineRecognizerConfig();
+        config.setModelConfig(model);
+        config.setEnableEndpoint(true);
+        config.setDecodingMethod("greedy_search");
+        config.setMaxActivePaths(4);
+
+        // null AssetManager tells sherpa-onnx to load the model from absolute app-private file paths.
+        recognizer = new OnlineRecognizer(null, config);
+        stream = recognizer.createStream("");
     }
 
     public Update accept(short[] pcm, int length) {
