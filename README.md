@@ -7,7 +7,7 @@ TikTok Live Translator: LSPosed module + Android companion app.
 - Android 10+ playback audio capture through `AudioPlaybackCapture`.
 - Local streaming speech recognition powered by sherpa-onnx Java API (CPU).
 - Initial downloadable streaming model packs:
-  - Chinese + English bilingual Zipformer.
+  - Small Chinese + English bilingual streaming Zipformer (int8 encoder).
   - Korean Zipformer.
 - First use downloads the selected model pack from the official sherpa-onnx GitHub release and installs it under the app's private files directory. The model is not bundled in the APK.
 - Google Translate's public web endpoint is used for Chinese translation; translation therefore still requires an Internet connection.
