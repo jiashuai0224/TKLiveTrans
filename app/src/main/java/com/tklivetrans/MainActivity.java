@@ -25,7 +25,7 @@ public final class MainActivity extends Activity {
     private static final int[] COLOR_VALUES={0xFFFFFFFF,0xFFFFFF00,0xFF00FFFF,0xFF7CFC00,0xFFFF8C00,0xFFFF69B4,0xFFFF5555};
     private TextView status,audioStatus,transcript,moduleStatus,versionStatus;
     private EditText apiKey,testText;
-    private CheckBox showOriginalSetting;
+    private CheckBox showOriginalSetting,voicePrioritySetting;
     private Spinner originalColorSetting,translatedColorSetting;
     private SeekBar originalSizeSetting,translatedSizeSetting;
 
