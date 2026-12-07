@@ -19,7 +19,8 @@ public final class FloatingSubtitleService extends Service {
     private TextView originalView, translatedView, toolbar;
     private WindowManager.LayoutParams params;
     private final Handler handler=new Handler(Looper.getMainLooper());
-    private float downX,downY,startX,startY;
+    private float downX,downY;
+    private int startX,startY;
     private boolean showOriginal=false, toolbarVisible=true;
     private final int[] colors={Color.WHITE,Color.YELLOW,Color.CYAN,0xFF7CFC00,0xFFFF8C00,0xFFFF69B4,0xFFFF5555};
     private int originalColor=Color.WHITE, translatedColor=Color.WHITE;
