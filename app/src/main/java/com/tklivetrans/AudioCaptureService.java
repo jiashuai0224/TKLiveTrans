@@ -86,7 +86,7 @@ public final class AudioCaptureService extends Service {
                 String old=getSharedPreferences("transcript",0).getString("text","");
                 String combined=(old.isEmpty()?"":old+"\n")+text;
                 if(combined.length()>4000)combined=combined.substring(combined.length()-4000);
-                getSharedPreferences("transcript",0).edit().putString("text",combined).apply();
+                getSharedPreferences("transcript",0).edit().putString("text",combined).putString("last_text",text).apply();
                 try {
                     String translated=TranslationClient.translate(this,text);
                     String oldZh=getSharedPreferences("transcript",0).getString("translated","");
