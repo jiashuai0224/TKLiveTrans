@@ -26,6 +26,7 @@ public final class AudioCaptureService extends Service {
     private Thread captureThread;
     private ThreadPoolExecutor uploader;
     private ThreadPoolExecutor translator;
+    private boolean voicePriority = true;
 
     @Override public void onCreate(){super.onCreate(); if(Build.VERSION.SDK_INT>=26){
         NotificationManager nm=getSystemService(NotificationManager.class);
@@ -41,6 +42,7 @@ public final class AudioCaptureService extends Service {
         if(Build.VERSION.SDK_INT<29){status("不支持","需要 Android 10+",0);stopSelf();return;}
         try{
             String apiKey=ApiKeyStore.load(this);
+            voicePriority=getSharedPreferences("recognition",MODE_PRIVATE).getBoolean("voice_priority",true);
             if(apiKey.isEmpty()){status("缺少 API Key","请先在主界面保存 Groq API Key",0);stopSelf();return;}
             startForeground(4300,notification("正在识别直播语音"),ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
             projection=((MediaProjectionManager)getSystemService(MEDIA_PROJECTION_SERVICE)).getMediaProjection(code,data);
@@ -82,11 +84,16 @@ public final class AudioCaptureService extends Service {
     }
     private void transcribe(short[] pcm){
         try{
+            if(voicePriority && !hasSpeechLikeFrames(pcm)){
+                status("已过滤背景声音","当前片段没有足够明显的人声特征，已跳过识别。",0);
+                return;
+            }
             String key=ApiKeyStore.load(this);
             byte[] wav=toWav(pcm);
             String result=postGroq(key,wav);
             JSONObject json=new JSONObject(result);
             String text=json.optString("text","").trim();
+            if(voicePriority) text=filterLowConfidenceSegments(json,text).trim();
             if(!text.isEmpty()){
                 String old=getSharedPreferences("transcript",0).getString("text","");
                 String combined=(old.isEmpty()?"":old+"\n")+text;
@@ -97,6 +104,44 @@ public final class AudioCaptureService extends Service {
                 status("语音识别成功","原文："+text,0);
             }else status("暂未识别到语音","主播可能停顿、音乐或环境噪声较多。",0);
         }catch(Exception e){status("在线识别失败",e.getClass().getSimpleName()+": "+e.getMessage(),0);}
+    }
+    // Lightweight local speech gate: reject silent/music-like chunks before spending an ASR request.
+    // This is a heuristic, not source separation; sung lyrics can still resemble speech.
+    private boolean hasSpeechLikeFrames(short[] pcm){
+        final int frame=320; // 20 ms at 16 kHz
+        int candidates=0, energetic=0;
+        for(int off=0;off+frame<=pcm.length;off+=frame){
+            long sum=0;int crossings=0;short prev=pcm[off];
+            for(int i=0;i<frame;i++){
+                int v=pcm[off+i];sum+=(long)v*v;
+                if((v>=0&&prev<0)||(v<0&&prev>=0))crossings++;
+                prev=(short)v;
+            }
+            double rms=Math.sqrt(sum/(double)frame);
+            double zcr=crossings/(double)frame;
+            if(rms>420)energetic++;
+            if(rms>520 && zcr>0.008 && zcr<0.28)candidates++;
+        }
+        int total=Math.max(1,pcm.length/frame);
+        return energetic>=Math.max(8,total/20) && candidates>=Math.max(10,total/12);
+    }
+    private String filterLowConfidenceSegments(JSONObject json,String fallback){
+        try{
+            org.json.JSONArray segments=json.optJSONArray("segments");
+            if(segments==null)return fallback;
+            StringBuilder accepted=new StringBuilder();
+            for(int i=0;i<segments.length();i++){
+                JSONObject segment=segments.optJSONObject(i);if(segment==null)continue;
+                double noSpeech=segment.optDouble("no_speech_prob",1.0);
+                double logprob=segment.optDouble("avg_logprob",-10.0);
+                String part=segment.optString("text","").trim();
+                if(!part.isEmpty() && noSpeech<=0.45 && logprob>=-1.0){
+                    if(accepted.length()>0)accepted.append(' ');
+                    accepted.append(part);
+                }
+            }
+            return accepted.length()==0?"":accepted.toString();
+        }catch(Exception ignored){return fallback;}
     }
     private void translateAndPublish(String text){
         try {
@@ -126,7 +171,7 @@ public final class AudioCaptureService extends Service {
         c.setRequestMethod("POST");c.setConnectTimeout(15000);c.setReadTimeout(30000);c.setDoOutput(true);
         c.setRequestProperty("Authorization","Bearer "+key);c.setRequestProperty("Content-Type","multipart/form-data; boundary="+BOUNDARY);
         try(DataOutputStream o=new DataOutputStream(c.getOutputStream())){
-            field(o,"model","whisper-large-v3"); field(o,"response_format","json");
+            field(o,"model","whisper-large-v3"); field(o,"response_format",voicePriority?"verbose_json":"json");
             o.writeBytes("--"+BOUNDARY+"\r\nContent-Disposition: form-data; name=\"file\"; filename=\"live.wav\"\r\nContent-Type: audio/wav\r\n\r\n");
             o.write(wav);o.writeBytes("\r\n--"+BOUNDARY+"--\r\n");o.flush();
         }
