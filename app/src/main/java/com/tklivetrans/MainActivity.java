@@ -25,7 +25,9 @@ public final class MainActivity extends Activity {
     private static final int[] COLOR_VALUES={0xFFFFFFFF,0xFFFFFF00,0xFF00FFFF,0xFF7CFC00,0xFFFF8C00,0xFFFF69B4,0xFFFF5555};
     private TextView status,audioStatus,transcript,moduleStatus,versionStatus;
     private EditText testText;
-    private Spinner asrLanguageSetting;
+    private Spinner asrLanguageSetting,modelStorageSetting;
+    private TextView modelPathText;
+    private boolean pendingShowSubtitle=false;
     private CheckBox showOriginalSetting;
     private Spinner originalColorSetting,translatedColorSetting;
     private SeekBar originalSizeSetting,translatedSizeSetting;
@@ -55,6 +57,23 @@ public final class MainActivity extends Activity {
         languageAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         asrLanguageSetting.setAdapter(languageAdapter);
         keyCard.addView(asrLanguageSetting,match());
+        addLabel(keyCard,"本地模型下载位置");
+        modelStorageSetting=new Spinner(this);
+        ArrayAdapter<String> storageAdapter=new ArrayAdapter<String>(this,android.R.layout.simple_spinner_item,
+                new String[]{"应用内部存储（私有目录）","手机存储（Android/data 应用目录）"});
+        storageAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        modelStorageSetting.setAdapter(storageAdapter);
+        keyCard.addView(modelStorageSetting,match());
+        modelPathText=label("",11,MUTED,false);
+        LinearLayout.LayoutParams modelPathParams=match();modelPathParams.topMargin=dp(7);keyCard.addView(modelPathText,modelPathParams);
+        modelStorageSetting.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
+            @Override public void onItemSelected(AdapterView<?> parent,View view,int position,long id){
+                getSharedPreferences("recognition",MODE_PRIVATE).edit()
+                        .putString("model_storage",position==1?"external":"internal").apply();
+                refreshModelPathLabel();
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent){}
+        });
         TextView provider=label("语音识别：Sherpa-ONNX 本地流式识别（免费，不需要 API Key）\n翻译：Google 翻译网络接口 → 简体中文\n首次使用会下载所选语种模型，建议使用 Wi-Fi。",12,MUTED,false);
         LinearLayout.LayoutParams providerParams=match();providerParams.topMargin=dp(10);keyCard.addView(provider,providerParams);
         TextView voiceNote=label("中英双语和韩语使用不同的本地模型。当前版本尚未集成真正的人声/伴奏分离，背景音乐或歌词与主播声音重叠时仍可能识别出来。后台下载、识别和过滤状态不会显示在直播字幕上。",11,MUTED,false);
@@ -80,7 +99,7 @@ public final class MainActivity extends Activity {
 
         space(root,18);section(root,"03","悬浮字幕控制");
         LinearLayout floatCard=card(root);
-        Button showFloat=actionButton("显示悬浮字幕",true);showFloat.setOnClickListener(v->{if(android.provider.Settings.canDrawOverlays(this)){Intent i=new Intent(this,FloatingSubtitleService.class).setAction(FloatingSubtitleService.ACTION_SHOW);if(Build.VERSION.SDK_INT>=26)startForegroundService(i);else startService(i);setMessage("字幕已显示，可在屏幕上拖动位置。");}else{Intent permission=new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,android.net.Uri.parse("package:"+getPackageName()));startActivity(permission);setMessage("请允许 TKLiveTrans 显示在其他应用上层，然后返回重试。");}});floatCard.addView(showFloat,match());
+        Button showFloat=actionButton("显示悬浮字幕",true);showFloat.setOnClickListener(v->requestShowFloatingSubtitle());floatCard.addView(showFloat,match());
         Button hideFloat=actionButton("隐藏悬浮字幕",false);hideFloat.setOnClickListener(v->{startService(new Intent(this,FloatingSubtitleService.class).setAction(FloatingSubtitleService.ACTION_HIDE));setMessage("已关闭悬浮字幕");});LinearLayout.LayoutParams hbp=match();hbp.topMargin=dp(8);floatCard.addView(hideFloat,hbp);
 
         space(root,18);section(root,"04","翻译测试与运行状态");
@@ -103,6 +122,38 @@ public final class MainActivity extends Activity {
         setContentView(scroll);loadTranslationSettings();loadSubtitleSettings();updateStatus();updateModuleStatus();
     }
 
+    private void refreshModelPathLabel(){
+        if(modelPathText==null)return;
+        java.io.File dir=SherpaModelManager.getModelRoot(this);
+        String note="模型目录：\\n"+dir.getAbsolutePath();
+        if(!dir.exists())note+="\\n（首次下载时自动创建）";
+        modelPathText.setText(note);
+    }
+    private void requestShowFloatingSubtitle(){
+        if(android.provider.Settings.canDrawOverlays(this)){
+            pendingShowSubtitle=false;
+            showFloatingSubtitleNow();
+            return;
+        }
+        pendingShowSubtitle=true;
+        try{
+            Intent permission=new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    android.net.Uri.parse("package:"+getPackageName()));
+            startActivity(permission);
+            setMessage("请在系统设置中允许“显示在其他应用上层”。授权后返回本 APP，悬浮字幕会自动启动。");
+        }catch(Exception e){
+            setMessage("无法打开悬浮窗权限设置："+e.getMessage());
+        }
+    }
+    private void showFloatingSubtitleNow(){
+        try{
+            Intent i=new Intent(this,FloatingSubtitleService.class).setAction(FloatingSubtitleService.ACTION_SHOW);
+            if(Build.VERSION.SDK_INT>=26)startForegroundService(i);else startService(i);
+            setMessage("悬浮字幕启动请求已发送，可在屏幕上拖动位置。");
+        }catch(Exception e){
+            setMessage("悬浮字幕启动失败："+e.getClass().getSimpleName()+"："+e.getMessage());
+        }
+    }
     private int dp(float v){return (int)(v*getResources().getDisplayMetrics().density+0.5f);}
     private GradientDrawable round(int color,int stroke,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));if(stroke!=color)d.setStroke(dp(1),stroke);return d;}
     private TextView label(String text,float size,int color,boolean bold){TextView t=new TextView(this);t.setText(text);t.setTextSize(size);t.setTextColor(color);if(bold)t.setTypeface(Typeface.DEFAULT,Typeface.BOLD);return t;}
@@ -121,17 +172,27 @@ public final class MainActivity extends Activity {
     private void loadTranslationSettings(){
         getSharedPreferences("translation",MODE_PRIVATE).edit().putString("target","zh-CN").remove("provider").apply();
         if(asrLanguageSetting!=null){String model=getSharedPreferences("recognition",MODE_PRIVATE).getString("model","zh_en");asrLanguageSetting.setSelection("ko".equals(model)?1:0);}
+        if(modelStorageSetting!=null){String location=getSharedPreferences("recognition",MODE_PRIVATE).getString("model_storage","internal");modelStorageSetting.setSelection("external".equals(location)?1:0);refreshModelPathLabel();}
     }
     private void saveTranslationSettings(){
         getSharedPreferences("translation",MODE_PRIVATE).edit().putString("target","zh-CN").remove("provider").apply();
         if(asrLanguageSetting!=null)getSharedPreferences("recognition",MODE_PRIVATE).edit().putString("model",asrLanguageSetting.getSelectedItemPosition()==1?"ko":"zh_en").apply();
+        if(modelStorageSetting!=null)getSharedPreferences("recognition",MODE_PRIVATE).edit().putString("model_storage",modelStorageSetting.getSelectedItemPosition()==1?"external":"internal").apply();
     }
     private void testTranslation(){String sample=testText.getText().toString().trim();if(sample.isEmpty()){setMessage("请输入测试文本");return;}setMessage("正在测试免费翻译接口…");new Thread(()->{try{String result=TranslationClient.test(this,sample);runOnUiThread(()->setMessage("翻译测试成功：\n"+result));}catch(Exception e){runOnUiThread(()->setMessage("翻译失败："+e.getMessage()));}},"TKLT-Translate-Test").start();}
     private void beginPermissionFlow(){if(Build.VERSION.SDK_INT<29){setMessage("需要 Android 10 或更高版本");return;}if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},REQUEST_RECORD_AUDIO);return;}requestProjectionConsent();}
     private void requestProjectionConsent(){MediaProjectionManager m=(MediaProjectionManager)getSystemService(MEDIA_PROJECTION_SERVICE);startActivityForResult(m.createScreenCaptureIntent(),REQUEST_MEDIA_PROJECTION);}
     @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==REQUEST_RECORD_AUDIO){if(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED)requestProjectionConsent();else setMessage("未获得录音权限");}}
     @Override protected void onActivityResult(int r,int c,Intent d){super.onActivityResult(r,c,d);if(r==REQUEST_MEDIA_PROJECTION){if(c==RESULT_OK&&d!=null){Intent s=new Intent(this,AudioCaptureService.class).setAction(AudioCaptureService.ACTION_START);s.putExtra(AudioCaptureService.EXTRA_RESULT_CODE,c);s.putExtra(AudioCaptureService.EXTRA_RESULT_DATA,d);if(Build.VERSION.SDK_INT>=26)startForegroundService(s);else startService(s);setMessage("已授权，正在启动本地流式识别与翻译…");}else setMessage("已取消系统捕获授权");}}
-    @Override protected void onResume(){super.onResume();updateStatus();}
+    @Override protected void onResume(){
+        super.onResume();
+        updateStatus();
+        // Overlay permission is granted in Settings; Android returns here without restarting this Activity.
+        if(pendingShowSubtitle && android.provider.Settings.canDrawOverlays(this)){
+            pendingShowSubtitle=false;
+            showFloatingSubtitleNow();
+        }
+    }
     private void updateModuleStatus(){
         if(versionStatus==null || moduleStatus==null)return;
         try{
