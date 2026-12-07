@@ -87,7 +87,16 @@ public final class AudioCaptureService extends Service {
                 String combined=(old.isEmpty()?"":old+"\n")+text;
                 if(combined.length()>4000)combined=combined.substring(combined.length()-4000);
                 getSharedPreferences("transcript",0).edit().putString("text",combined).apply();
-                status("识别成功","自动语言识别；最近结果："+text,0);
+                try {
+                    String translated=TranslationClient.translate(this,text);
+                    String oldZh=getSharedPreferences("transcript",0).getString("translated","");
+                    String combinedZh=(oldZh.isEmpty()?"":oldZh+"\\n")+translated;
+                    if(combinedZh.length()>4000)combinedZh=combinedZh.substring(combinedZh.length()-4000);
+                    getSharedPreferences("transcript",0).edit().putString("translated",combinedZh).putString("last_translation",translated).apply();
+                    status("识别并翻译成功","原文："+text+"\\n中文："+translated,0);
+                } catch(Exception translationError) {
+                    status("识别成功，翻译失败",translationError.getClass().getSimpleName()+": "+translationError.getMessage(),0);
+                }
             }else status("暂未识别到语音","主播可能停顿、音乐或环境噪声较多。",0);
         }catch(Exception e){status("在线识别失败",e.getClass().getSimpleName()+": "+e.getMessage(),0);}
     }
