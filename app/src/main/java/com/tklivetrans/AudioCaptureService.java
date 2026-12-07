@@ -24,7 +24,8 @@ public final class AudioCaptureService extends Service {
     private AudioRecord recorder;
     private MediaProjection projection;
     private Thread captureThread;
-    private ThreadPoolExecutor uploader;\n    private ThreadPoolExecutor translator;
+    private ThreadPoolExecutor uploader;
+    private ThreadPoolExecutor translator;
 
     @Override public void onCreate(){super.onCreate(); if(Build.VERSION.SDK_INT>=26){
         NotificationManager nm=getSystemService(NotificationManager.class);
@@ -53,13 +54,15 @@ public final class AudioCaptureService extends Service {
             int buf=Math.max(min>0?min*2:8192,8192);
             recorder=new AudioRecord.Builder().setAudioFormat(fmt).setBufferSizeInBytes(buf).setAudioPlaybackCaptureConfig(cfg).build();
             if(recorder.getState()!=AudioRecord.STATE_INITIALIZED)throw new IllegalStateException("AudioRecord 初始化失败");
-            uploader=new ThreadPoolExecutor(1,1,0,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(1),r->new Thread(r,"TKLiveTrans-ASR"));\n            translator=new ThreadPoolExecutor(1,1,0,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(4),r->new Thread(r,"TKLiveTrans-Translate"));
+            uploader=new ThreadPoolExecutor(1,1,0,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(1),r->new Thread(r,"TKLiveTrans-ASR"));
+            translator=new ThreadPoolExecutor(1,1,0,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(4),r->new Thread(r,"TKLiveTrans-Translate"));
             running=true;recorder.startRecording();status("采集中并识别","正在自动检测主播语言；约 4 秒音频一段，识别与翻译分开处理。",0);
             captureThread=new Thread(this::captureLoop,"TKLiveTrans-Capture");captureThread.start();
         }catch(Throwable e){status("启动失败",e.getClass().getSimpleName()+": "+e.getMessage(),0);stopCapture(null);stopSelf();}
     }
     private void captureLoop(){
-        final int samples=16000*8;
+        final int samples=16000*4;
+        final int overlap=16000/2;
         short[] chunk=new short[samples]; int offset=0;
         while(running && recorder!=null){
             int n=recorder.read(chunk,offset,samples-offset);
@@ -67,9 +70,11 @@ public final class AudioCaptureService extends Service {
             if(n==0)continue;
             offset+=n;
             if(offset>=samples){
-                final short[] ready=chunk.clone(); offset=0;
+                final short[] ready=chunk.clone();
+                System.arraycopy(chunk,samples-overlap,chunk,0,overlap);
+                offset=overlap;
                 try{uploader.execute(()->transcribe(ready));}
-                catch(java.util.concurrent.RejectedExecutionException e){status("识别队列已满","网络较慢，丢弃一段旧音频以保持实时性。",0);}
+                catch(java.util.concurrent.RejectedExecutionException e){status("识别队列已满","识别速度跟不上音频，跳过一段以避免字幕越积越慢。",0);}
             }
             if(offset>0 && offset%samples==0) offset=0;
         }
@@ -87,16 +92,9 @@ public final class AudioCaptureService extends Service {
                 String combined=(old.isEmpty()?"":old+"\n")+text;
                 if(combined.length()>4000)combined=combined.substring(combined.length()-4000);
                 getSharedPreferences("transcript",0).edit().putString("text",combined).putString("last_text",text).apply();
-                try {
-                    String translated=TranslationClient.translate(this,text);
-                    String oldZh=getSharedPreferences("transcript",0).getString("translated","");
-                    String combinedZh=(oldZh.isEmpty()?"":oldZh+"\n")+translated;
-                    if(combinedZh.length()>4000)combinedZh=combinedZh.substring(combinedZh.length()-4000);
-                    getSharedPreferences("transcript",0).edit().putString("translated",combinedZh).putString("last_translation",translated).apply();
-                    status("识别并翻译成功","原文："+text+"\n中文："+translated,0);
-                } catch(Exception translationError) {
-                    status("识别成功，翻译失败",translationError.getClass().getSimpleName()+": "+translationError.getMessage(),0);
-                }
+                try{translator.execute(()->translateAndPublish(text));}
+                catch(java.util.concurrent.RejectedExecutionException e){status("识别成功，翻译排队中","翻译队列已满，优先保持语音识别。",0);}
+                status("语音识别成功","原文："+text,0);
             }else status("暂未识别到语音","主播可能停顿、音乐或环境噪声较多。",0);
         }catch(Exception e){status("在线识别失败",e.getClass().getSimpleName()+": "+e.getMessage(),0);}
     }
@@ -132,7 +130,8 @@ public final class AudioCaptureService extends Service {
     private synchronized void stopCapture(String message){
         running=false;
         try{if(recorder!=null){recorder.stop();recorder.release();}}catch(Throwable ignored){} recorder=null;
-        if(uploader!=null){uploader.shutdownNow();uploader=null;}\n        if(translator!=null){translator.shutdownNow();translator=null;}
+        if(uploader!=null){uploader.shutdownNow();uploader=null;}
+        if(translator!=null){translator.shutdownNow();translator=null;}
         try{if(projection!=null)projection.stop();}catch(Throwable ignored){} projection=null;
         if(message!=null)status(message,"",0);
         try{stopForeground(true);}catch(Throwable ignored){}
