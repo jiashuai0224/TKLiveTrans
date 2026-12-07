@@ -24,7 +24,7 @@ public final class AudioCaptureService extends Service {
     private AudioRecord recorder;
     private MediaProjection projection;
     private Thread captureThread;
-    private ThreadPoolExecutor uploader;
+    private ThreadPoolExecutor uploader;\n    private ThreadPoolExecutor translator;
 
     @Override public void onCreate(){super.onCreate(); if(Build.VERSION.SDK_INT>=26){
         NotificationManager nm=getSystemService(NotificationManager.class);
@@ -53,8 +53,8 @@ public final class AudioCaptureService extends Service {
             int buf=Math.max(min>0?min*2:8192,8192);
             recorder=new AudioRecord.Builder().setAudioFormat(fmt).setBufferSizeInBytes(buf).setAudioPlaybackCaptureConfig(cfg).build();
             if(recorder.getState()!=AudioRecord.STATE_INITIALIZED)throw new IllegalStateException("AudioRecord 初始化失败");
-            uploader=new ThreadPoolExecutor(1,1,0,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(2),r->new Thread(r,"TKLiveTrans-ASR"));
-            running=true;recorder.startRecording();status("采集中并识别","正在自动检测主播语言；每段约 8 秒上传 Groq Whisper。",0);
+            uploader=new ThreadPoolExecutor(1,1,0,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(1),r->new Thread(r,"TKLiveTrans-ASR"));\n            translator=new ThreadPoolExecutor(1,1,0,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(4),r->new Thread(r,"TKLiveTrans-Translate"));
+            running=true;recorder.startRecording();status("采集中并识别","正在自动检测主播语言；约 4 秒音频一段，识别与翻译分开处理。",0);
             captureThread=new Thread(this::captureLoop,"TKLiveTrans-Capture");captureThread.start();
         }catch(Throwable e){status("启动失败",e.getClass().getSimpleName()+": "+e.getMessage(),0);stopCapture(null);stopSelf();}
     }
@@ -100,7 +100,7 @@ public final class AudioCaptureService extends Service {
             }else status("暂未识别到语音","主播可能停顿、音乐或环境噪声较多。",0);
         }catch(Exception e){status("在线识别失败",e.getClass().getSimpleName()+": "+e.getMessage(),0);}
     }
-    private byte[] toWav(short[] pcm)throws IOException{
+    private void translateAndPublish(String text){\n        try {\n            String translated=TranslationClient.translate(this,text);\n            String oldZh=getSharedPreferences("transcript",0).getString("translated","");\n            String combinedZh=(oldZh.isEmpty()?"":oldZh+"\\n")+translated;\n            if(combinedZh.length()>4000)combinedZh=combinedZh.substring(combinedZh.length()-4000);\n            getSharedPreferences("transcript",0).edit().putString("translated",combinedZh).putString("last_translation",translated).apply();\n            status("识别并翻译成功","原文："+text+"\\n中文："+translated,0);\n        } catch(Exception e){status("识别成功，翻译失败",e.getClass().getSimpleName()+": "+e.getMessage(),0);}\n    }\n    private byte[] toWav(short[] pcm)throws IOException{
         int data=pcm.length*2; ByteArrayOutputStream b=new ByteArrayOutputStream(44+data);
         DataOutputStream o=new DataOutputStream(b);
         o.writeBytes("RIFF");writeInt(o,36+data);o.writeBytes("WAVE");o.writeBytes("fmt ");writeInt(o,16);
@@ -132,7 +132,7 @@ public final class AudioCaptureService extends Service {
     private synchronized void stopCapture(String message){
         running=false;
         try{if(recorder!=null){recorder.stop();recorder.release();}}catch(Throwable ignored){} recorder=null;
-        if(uploader!=null){uploader.shutdownNow();uploader=null;}
+        if(uploader!=null){uploader.shutdownNow();uploader=null;}\n        if(translator!=null){translator.shutdownNow();translator=null;}
         try{if(projection!=null)projection.stop();}catch(Throwable ignored){} projection=null;
         if(message!=null)status(message,"",0);
         try{stopForeground(true);}catch(Throwable ignored){}
