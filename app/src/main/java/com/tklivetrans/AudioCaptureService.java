@@ -100,10 +100,10 @@ public final class AudioCaptureService extends Service {
             if(voicePriority) recognized=filterLowConfidenceSegments(json,recognized).trim();
             final String text=recognized;
             if(!text.isEmpty()){
-                String old=getSharedPreferences("transcript",0).getString("text","");
-                String combined=(old.isEmpty()?"":old+"\n")+text;
-                if(combined.length()>4000)combined=combined.substring(combined.length()-4000);
-                getSharedPreferences("transcript",0).edit().putString("text",combined).putString("last_text",text).apply();
+                // Replace the previous caption immediately; clear the old translation while the new one is pending.
+                getSharedPreferences("transcript",0).edit()
+                        .putString("text",text).putString("last_text",text)
+                        .putString("translated","").putString("last_translation","").apply();
                 try{translator.execute(()->translateAndPublish(text));}
                 catch(java.util.concurrent.RejectedExecutionException e){status("识别成功，翻译排队中","翻译队列已满，优先保持语音识别。",0);}
                 status("语音识别成功","原文："+text,0);
@@ -152,10 +152,9 @@ public final class AudioCaptureService extends Service {
     private void translateAndPublish(String text){
         try {
             String translated=TranslationClient.translate(this,text);
-            String oldZh=getSharedPreferences("transcript",0).getString("translated","");
-            String combinedZh=(oldZh.isEmpty()?"":oldZh+"\\n")+translated;
-            if(combinedZh.length()>4000)combinedZh=combinedZh.substring(combinedZh.length()-4000);
-            getSharedPreferences("transcript",0).edit().putString("translated",combinedZh).putString("last_translation",translated).apply();
+            // Keep only the latest translated sentence, never append a running transcript.
+            getSharedPreferences("transcript",0).edit()
+                    .putString("translated",translated).putString("last_translation",translated).apply();
             status("识别并翻译成功","原文："+text+"\\n中文："+translated,0);
         } catch(Exception e){
             status("识别成功，翻译失败",e.getClass().getSimpleName()+": "+e.getMessage(),0);
