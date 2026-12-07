@@ -125,8 +125,8 @@ public final class MainActivity extends Activity {
     private void refreshModelPathLabel(){
         if(modelPathText==null)return;
         java.io.File dir=SherpaModelManager.getModelRoot(this);
-        String note="模型目录：\\n"+dir.getAbsolutePath();
-        if(!dir.exists())note+="\\n（首次下载时自动创建）";
+        String note="模型目录：\n"+dir.getAbsolutePath();
+        if(!dir.exists())note+="\n（首次下载时自动创建）";
         modelPathText.setText(note);
     }
     private void requestShowFloatingSubtitle(){
