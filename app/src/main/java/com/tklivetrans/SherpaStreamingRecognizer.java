@@ -50,9 +50,14 @@ public final class SherpaStreamingRecognizer implements AutoCloseable {
         for (int i = 0; i < length; i++) samples[i] = pcm[i] / 32768.0f;
         stream.acceptWaveform(samples, 16000);
         while (recognizer.isReady(stream)) recognizer.decode(stream);
+        boolean endpoint = recognizer.isEndpoint(stream);
+        if (endpoint) {
+            // Flush the final acoustic frames before reading the completed utterance.
+            stream.acceptWaveform(new float[12800], 16000);
+            while (recognizer.isReady(stream)) recognizer.decode(stream);
+        }
         OnlineRecognizerResult result = recognizer.getResult(stream);
         String text = result == null ? "" : result.getText();
-        boolean endpoint = recognizer.isEndpoint(stream);
         if (endpoint) recognizer.reset(stream);
         return new Update(text == null ? "" : text.trim(), endpoint);
     }
