@@ -30,7 +30,7 @@ public final class MainActivity extends Activity {
 
         TextView title=new TextView(this); title.setText("TKLiveTrans · 实时翻译测试"); title.setTextSize(23); root.addView(title);
         TextView desc=new TextView(this);
-        desc.setText("语音识别：Groq Whisper Large v3（自动检测语言）\n每约 8 秒上传一段音频识别。音频会发送给 Groq。\n翻译：Google 翻译免 Key 接口，自动检测原文并翻译为简体中文。");
+        desc.setText("语音识别：Groq Whisper Large v3（自动检测语言）\n约每 3.5 秒提交一段重叠音频识别。音频会发送给 Groq。\n翻译：Google 翻译免 Key 接口，自动检测原文并翻译为简体中文。");
         desc.setTextSize(14); desc.setPadding(0,12,0,12); root.addView(desc);
 
         addLabel(root,"Groq Whisper API Key");
@@ -70,11 +70,12 @@ public final class MainActivity extends Activity {
         originalSizeSetting=new SeekBar(this); originalSizeSetting.setMax(20); root.addView(originalSizeSetting);
         Button saveSubtitleSettings=new Button(this); saveSubtitleSettings.setText("保存字幕外观设置"); saveSubtitleSettings.setOnClickListener(v->saveSubtitleSettings()); root.addView(saveSubtitleSettings);
         loadSubtitleSettings();
-\n        Button showFloat=new Button(this); showFloat.setText("开启直播悬浮字幕");
+
+        Button showFloat=new Button(this); showFloat.setText("开启直播悬浮字幕");
         showFloat.setOnClickListener(v->{
             if(android.provider.Settings.canDrawOverlays(this)){
                 startService(new Intent(this,FloatingSubtitleService.class).setAction(FloatingSubtitleService.ACTION_SHOW));
-                audioStatus.setText("悬浮字幕已启动；可拖动顶部工具条移动位置。");
+                audioStatus.setText("悬浮字幕已启动；可直接拖动字幕调整位置。");
             }else{
                 Intent permission=new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,android.net.Uri.parse("package:"+getPackageName()));
                 startActivity(permission);
