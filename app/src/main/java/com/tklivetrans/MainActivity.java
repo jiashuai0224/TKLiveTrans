@@ -23,7 +23,7 @@ public final class MainActivity extends Activity {
     private static final int TEXT=0xFFF3F6FC, MUTED=0xFF9EABC2, ACCENT=0xFF54E0C1, BLUE=0xFF6E9CFF;
     private static final String[] COLOR_NAMES={"白色","黄色","青色","绿色","橙色","粉色","红色"};
     private static final int[] COLOR_VALUES={0xFFFFFFFF,0xFFFFFF00,0xFF00FFFF,0xFF7CFC00,0xFFFF8C00,0xFFFF69B4,0xFFFF5555};
-    private TextView status,audioStatus,transcript;
+    private TextView status,audioStatus,transcript,moduleStatus,versionStatus;
     private EditText apiKey,testText;
     private CheckBox showOriginalSetting;
     private Spinner originalColorSetting,translatedColorSetting;
@@ -86,8 +86,15 @@ public final class MainActivity extends Activity {
         status=label("运行诊断：尚未收到事件",11,MUTED,false);testCard.addView(status);
         Button refresh=actionButton("刷新运行状态",false);refresh.setOnClickListener(v->updateStatus());testCard.addView(refresh,match());
 
+        space(root,18);section(root,"05","模块与版本");
+        LinearLayout moduleCard=card(root);
+        versionStatus=label("APP 版本：读取中…",13,TEXT,false);moduleCard.addView(versionStatus);
+        moduleStatus=label("LSPosed 模块：等待检测…",13,ACCENT,false);LinearLayout.LayoutParams msp=match();msp.topMargin=dp(8);moduleCard.addView(moduleStatus,msp);
+        TextView moduleHint=label("模块与 APP 使用同一安装包。更新后通常无需重启手机；请强制停止并重新打开 TikTok，让新进程加载新版模块。只有 LSPosed 明确要求时才重启系统。",12,MUTED,false);LinearLayout.LayoutParams mhp=match();mhp.topMargin=dp(8);moduleCard.addView(moduleHint,mhp);
+        Button detectModule=actionButton("重新检测模块状态",false);detectModule.setOnClickListener(v->updateModuleStatus());LinearLayout.LayoutParams dmp=match();dmp.topMargin=dp(10);moduleCard.addView(detectModule,dmp);
+
         TextView footer=label("TKLiveTrans  •  独立悬浮字幕工具",11,0xFF66748D,false);footer.setGravity(Gravity.CENTER);LinearLayout.LayoutParams fp=match();fp.topMargin=dp(22);root.addView(footer,fp);
-        setContentView(scroll);loadTranslationSettings();loadSubtitleSettings();updateStatus();
+        setContentView(scroll);loadTranslationSettings();loadSubtitleSettings();updateStatus();updateModuleStatus();
     }
 
     private int dp(float v){return (int)(v*getResources().getDisplayMetrics().density+0.5f);}
@@ -113,5 +120,5 @@ public final class MainActivity extends Activity {
     @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==REQUEST_RECORD_AUDIO){if(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED)requestProjectionConsent();else setMessage("未获得录音权限");}}
     @Override protected void onActivityResult(int r,int c,Intent d){super.onActivityResult(r,c,d);if(r==REQUEST_MEDIA_PROJECTION){if(c==RESULT_OK&&d!=null){Intent s=new Intent(this,AudioCaptureService.class).setAction(AudioCaptureService.ACTION_START);s.putExtra(AudioCaptureService.EXTRA_RESULT_CODE,c);s.putExtra(AudioCaptureService.EXTRA_RESULT_DATA,d);if(Build.VERSION.SDK_INT>=26)startForegroundService(s);else startService(s);setMessage("已授权，正在启动语音识别与翻译…");}else setMessage("已取消系统捕获授权");}}
     @Override protected void onResume(){super.onResume();updateStatus();}
-    private void updateStatus(){if(status==null)return;var p=getSharedPreferences("status",MODE_PRIVATE);long t=p.getLong("time",0);status.setText("运行事件："+p.getString("type","尚未收到")+"\n组件："+p.getString("owner","-")+"\n方法："+p.getString("method","-")+"\n时间："+(t==0?"-":DateFormat.getDateTimeInstance().format(new Date(t))));var a=getSharedPreferences("audio",MODE_PRIVATE);audioStatus.setText("识别状态："+a.getString("status","尚未开始")+"\n"+a.getString("detail",""));var tr=getSharedPreferences("transcript",MODE_PRIVATE);transcript.setText("识别原文：\n"+tr.getString("text","等待主播讲话…")+"\n\n中文翻译：\n"+tr.getString("translated","等待翻译…"));}
+    private void updateStatus(){if(status==null)return;var p=getSharedPreferences("status",MODE_PRIVATE);long t=p.getLong("time",0);status.setText("运行事件："+p.getString("type","尚未收到")+"\n组件："+p.getString("owner","-")+"\n方法："+p.getString("method","-")+"\n时间："+(t==0?"-":DateFormat.getDateTimeInstance().format(new Date(t))));updateModuleStatus();var a=getSharedPreferences("audio",MODE_PRIVATE);audioStatus.setText("识别状态："+a.getString("status","尚未开始")+"\n"+a.getString("detail",""));var tr=getSharedPreferences("transcript",MODE_PRIVATE);transcript.setText("识别原文：\n"+tr.getString("text","等待主播讲话…")+"\n\n中文翻译：\n"+tr.getString("translated","等待翻译…"));}
 }
