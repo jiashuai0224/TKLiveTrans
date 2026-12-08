@@ -7,7 +7,7 @@ import android.util.Log;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeUnit;\nimport java.util.ArrayList;\nimport java.util.List;
 import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.Set;
@@ -32,7 +32,7 @@ public final class GeminiLiveTranslateClient {
     private static final long SESSION_REFRESH_INTERVAL_MS = 180_000L;
 
     public interface SubtitleListener {
-        void onSubtitleUpdated(String originalText, String translatedText, boolean isFinal);
+        void onSubtitleUpdated(String originalText, String translatedText, boolean isFinal);\n        void onLiveSubtitleFiltered(String remainingText);
         void onStatusChanged(String status);
         void onError(String message);
     }
@@ -62,7 +62,7 @@ public final class GeminiLiveTranslateClient {
     private String interimOriginal = "";
     // Text already translated from cumulative interim snapshots; strip it from later updates.
     private String interimCommittedPrefix = "";
-    private final Set<String> translatedSegmentKeys = new LinkedHashSet<>();
+    private final Set<String> translatedSegmentKeys = new LinkedHashSet<>();\n    private final List<String> recentSegments = new ArrayList<>();
 
     public GeminiLiveTranslateClient(Context context, String apiKey, String modelName, String targetLangCode, SubtitleListener listener) {
         this.context = context.getApplicationContext();
@@ -445,6 +445,15 @@ public final class GeminiLiveTranslateClient {
         // Keep a bounded set for the current Live session so punctuation/case changes
         // cannot cause the same recognized phrase to be translated twice.
         translatedSegmentKeys.add(key);
+        StringBuilder contextBuilder = new StringBuilder();
+        int contextStart = Math.max(0, recentSegments.size() - 6);
+        for (int i = contextStart; i < recentSegments.size(); i++) {
+            if (contextBuilder.length() > 0) contextBuilder.append(" / ");
+            contextBuilder.append(recentSegments.get(i));
+        }
+        final String recentContext = contextBuilder.toString();
+        recentSegments.add(segment);
+        while (recentSegments.size() > 8) recentSegments.remove(0);
         while (translatedSegmentKeys.size() > 160) {
             String first = translatedSegmentKeys.iterator().next();
             translatedSegmentKeys.remove(first);
@@ -452,6 +461,22 @@ public final class GeminiLiveTranslateClient {
         translationRevision.incrementAndGet();
         translationExecutor.execute(() -> {
             try {
+                boolean lyric = false;
+                try {
+                    lyric = TranslationClient.isLikelySongLyric(apiKey, segment, recentContext);
+                } catch (Exception filterError) {
+                    // Fail open: never suppress speech because the optional classifier failed.
+                    Log.w(TAG, "Lyric filter unavailable; keep segment: " + filterError.getMessage());
+                }
+                if (!isRunning.get()) return;
+                if (lyric) {
+                    synchronized (GeminiLiveTranslateClient.this) {
+                        String remainingLive = (currentOriginal + " " + interimOriginal).trim();
+                        listener.onLiveSubtitleFiltered(remainingLive);
+                    }
+                    Log.i(TAG, "Filtered likely background-song lyric segment");
+                    return;
+                }
                 String translated = TranslationClient.translate(context, segment);
                 if (isRunning.get() && !translated.isEmpty()) {
                     listener.onSubtitleUpdated(segment, translated, true);
