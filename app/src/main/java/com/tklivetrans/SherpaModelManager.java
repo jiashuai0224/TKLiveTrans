@@ -70,7 +70,10 @@ public final class SherpaModelManager {
              BZip2CompressorInputStream bz = new BZip2CompressorInputStream(raw);
              TarArchiveInputStream tar = new TarArchiveInputStream(bz)) {
             TarArchiveEntry entry;
-            byte[] buffer = new byte[32768];
+            byte[] buffer = new byte[256 * 1024];
+            long extractedBytes = 0L;
+            long lastExtractReport = System.currentTimeMillis();
+            long extractStarted = lastExtractReport;
             while ((entry = tar.getNextTarEntry()) != null) {
                 if (entry.isDirectory()) continue;
                 String name = entry.getName();
@@ -78,15 +81,26 @@ public final class SherpaModelManager {
                 String baseName = slash >= 0 ? name.substring(slash + 1) : name;
                 if (!allowed.contains(baseName)) continue;
                 File out = new File(dir, baseName);
-                try (OutputStream os = new BufferedOutputStream(new FileOutputStream(out))) {
+                if (listener != null) listener.onProgress("正在解压：" + baseName);
+                try (OutputStream os = new BufferedOutputStream(new FileOutputStream(out), 256 * 1024)) {
                     int n;
-                    while ((n = tar.read(buffer)) != -1) os.write(buffer, 0, n);
+                    while ((n = tar.read(buffer)) != -1) {
+                        os.write(buffer, 0, n);
+                        extractedBytes += n;
+                        long now = System.currentTimeMillis();
+                        if (listener != null && now - lastExtractReport >= 800L) {
+                            lastExtractReport = now;
+                            listener.onProgress("解压中：" + baseName + " · 已写入 " + formatMb(extractedBytes)
+                                    + " MB · 用时 " + ((now - extractStarted) / 1000L) + " 秒");
+                        }
+                    }
                 }
             }
         } catch (Exception e) {
             throw new IOException("模型解压失败，压缩包已保留，可重新尝试：" + e.getMessage(), e);
         }
-        if (!valid(files)) throw new IOException("模型解压不完整，压缩包已保留，请重新下载");
+        if (!valid(files)) throw new IOException("模型解压不完整，压缩包已保留，请重新尝试");
+        if (listener != null) listener.onProgress("模型文件校验完成，正在清理压缩包…");
         if (!ready.delete()) ready.deleteOnExit();
         if (listener != null) listener.onProgress("本地语音模型已就绪");
         return files;
