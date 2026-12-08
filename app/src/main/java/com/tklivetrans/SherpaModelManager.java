@@ -1,14 +1,13 @@
 package com.tklivetrans;
 
 import android.content.Context;
-import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream;
-import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
-import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
+import android.net.Uri;
+import androidx.documentfile.provider.DocumentFile;
 import java.io.*;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.util.HashSet;
-import java.util.Set;
+import java.util.HashMap;
+import java.util.Map;
 
 public final class SherpaModelManager {
     public interface ProgressListener { void onProgress(String message); }
@@ -26,84 +25,120 @@ public final class SherpaModelManager {
     private static final String PREF_SOURCE = "model_download_source";
     private SherpaModelManager() {}
 
+    private static String folderFor(String key) {
+        return "ko".equals(key) ? "sherpa-onnx-streaming-zipformer-korean-2024-06-16"
+                : "sherpa-onnx-streaming-zipformer-small-bilingual-zh-en-2023-02-16";
+    }
+    private static String encoderName() { return "encoder-epoch-99-avg-1.int8.onnx"; }
+    private static String decoderName() { return "decoder-epoch-99-avg-1.onnx"; }
+    private static String joinerName() { return "joiner-epoch-99-avg-1.int8.onnx"; }
+
     public static String getDownloadSource(Context context) {
         return context.getSharedPreferences("recognition", Context.MODE_PRIVATE).getString(PREF_SOURCE, "github");
     }
 
+    public static File getArchiveFile(Context context, String key) {
+        return new File(getModelRoot(context), folderFor(key) + ".tar.bz2");
+    }
+
     public static ModelFiles ensureInstalled(Context context, String key, ProgressListener listener) throws Exception {
-        final String folder, archive, encoder, decoder, joiner;
-        if ("ko".equals(key)) {
-            folder = "sherpa-onnx-streaming-zipformer-korean-2024-06-16";
-            archive = folder + ".tar.bz2";
-            encoder = "encoder-epoch-99-avg-1.int8.onnx";
-            decoder = "decoder-epoch-99-avg-1.onnx";
-            joiner = "joiner-epoch-99-avg-1.int8.onnx";
-        } else {
-            folder = "sherpa-onnx-streaming-zipformer-small-bilingual-zh-en-2023-02-16";
-            archive = folder + ".tar.bz2";
-            encoder = "encoder-epoch-99-avg-1.int8.onnx";
-            decoder = "decoder-epoch-99-avg-1.onnx";
-            joiner = "joiner-epoch-99-avg-1.int8.onnx";
-        }
         File root = getModelRoot(context);
         if (listener != null) listener.onProgress("模型保存位置：" + root.getAbsolutePath());
         if (!root.exists() && !root.mkdirs()) throw new IOException("无法创建模型目录");
-        File dir = new File(root, folder);
-        ModelFiles files = new ModelFiles(dir, encoder, decoder, joiner);
+        File dir = new File(root, folderFor(key));
+        ModelFiles files = new ModelFiles(dir, encoderName(), decoderName(), joinerName());
         if (valid(files)) return files;
 
-        String source = getDownloadSource(context);
-        String base = "huggingface".equals(source) ? HUGGINGFACE_BASE : GITHUB_BASE;
-        String sourceName = "huggingface".equals(source) ? "Hugging Face" : "GitHub 官方源";
-        if (listener != null) listener.onProgress("下载源：" + sourceName + "；支持断点续传");
-        File packed = new File(root, archive + ("huggingface".equals(source) ? ".huggingface.part" : ".github.part"));
-        download(base + archive, packed, listener);
-        File ready = new File(root, archive);
-        if (ready.exists() && !ready.delete()) throw new IOException("无法替换旧模型压缩包");
-        if (!packed.renameTo(ready)) throw new IOException("模型文件保存失败");
+        File ready = getArchiveFile(context, key);
+        if (!ready.isFile() || ready.length() == 0) {
+            String source = getDownloadSource(context);
+            String base = "huggingface".equals(source) ? HUGGINGFACE_BASE : GITHUB_BASE;
+            String sourceName = "huggingface".equals(source) ? "Hugging Face" : "GitHub 官方源";
+            if (listener != null) listener.onProgress("下载源：" + sourceName + "；支持断点续传");
+            File packed = new File(root, ready.getName()
+                    + ("huggingface".equals(source) ? ".huggingface.part" : ".github.part"));
+            download(base + ready.getName(), packed, listener);
+            if (ready.exists() && !ready.delete()) throw new IOException("无法替换旧模型压缩包");
+            if (!packed.renameTo(ready)) throw new IOException("模型压缩包保存失败");
+        }
 
-        if (!dir.exists() && !dir.mkdirs()) throw new IOException("无法创建模型解压目录");
-        if (listener != null) listener.onProgress("正在解压本地语音模型…");
-        Set<String> allowed = new HashSet<>();
-        allowed.add(encoder); allowed.add(decoder); allowed.add(joiner); allowed.add("tokens.txt");
-        try (InputStream raw = new BufferedInputStream(new FileInputStream(ready));
-             BZip2CompressorInputStream bz = new BZip2CompressorInputStream(raw);
-             TarArchiveInputStream tar = new TarArchiveInputStream(bz)) {
-            TarArchiveEntry entry;
-            byte[] buffer = new byte[256 * 1024];
-            long extractedBytes = 0L;
-            long lastExtractReport = System.currentTimeMillis();
-            long extractStarted = lastExtractReport;
-            while ((entry = tar.getNextTarEntry()) != null) {
-                if (entry.isDirectory()) continue;
-                String name = entry.getName();
-                int slash = name.lastIndexOf('/');
-                String baseName = slash >= 0 ? name.substring(slash + 1) : name;
-                if (!allowed.contains(baseName)) continue;
-                File out = new File(dir, baseName);
-                if (listener != null) listener.onProgress("正在解压：" + baseName);
-                try (OutputStream os = new BufferedOutputStream(new FileOutputStream(out), 256 * 1024)) {
-                    int n;
-                    while ((n = tar.read(buffer)) != -1) {
-                        os.write(buffer, 0, n);
-                        extractedBytes += n;
-                        long now = System.currentTimeMillis();
-                        if (listener != null && now - lastExtractReport >= 800L) {
-                            lastExtractReport = now;
-                            listener.onProgress("解压中：" + baseName + " · 已写入 " + formatMb(extractedBytes)
-                                    + " MB · 用时 " + ((now - extractStarted) / 1000L) + " 秒");
-                        }
-                    }
+        throw new IOException("模型压缩包已准备好。请使用手机解压工具解压该文件，再点击“从本地导入模型”。压缩包位置："
+                + ready.getAbsolutePath());
+    }
+
+    public static ModelFiles importFromFolder(Context context, Uri treeUri, String key,
+                                               ProgressListener listener) throws Exception {
+        String folder = folderFor(key);
+        File root = getModelRoot(context);
+        if (!root.exists() && !root.mkdirs()) throw new IOException("无法创建模型目录");
+        File staging = new File(root, folder + ".importing");
+        deleteRecursively(staging);
+        if (!staging.mkdirs()) throw new IOException("无法创建模型临时目录");
+
+        Map<String, DocumentFile> found = new HashMap<>();
+        DocumentFile tree = DocumentFile.fromTreeUri(context, treeUri);
+        if (tree == null || !tree.isDirectory()) throw new IOException("无法读取所选文件夹");
+        findModelFiles(tree, found, listener, 0);
+        String[] required = {encoderName(), decoderName(), joinerName(), "tokens.txt"};
+        for (String name : required) {
+            DocumentFile item = found.get(name);
+            if (item == null || !item.isFile() || item.length() <= 0) {
+                deleteRecursively(staging);
+                throw new IOException("所选目录缺少模型文件：" + name + "。请选中解压后的模型目录。");
+            }
+            if (listener != null) listener.onProgress("正在导入：" + name);
+            File out = new File(staging, name);
+            try (InputStream in = context.getContentResolver().openInputStream(item.getUri());
+                 OutputStream os = new BufferedOutputStream(new FileOutputStream(out), 256 * 1024)) {
+                if (in == null) throw new IOException("无法读取文件：" + name);
+                byte[] buffer = new byte[256 * 1024];
+                int n;
+                while ((n = in.read(buffer)) != -1) os.write(buffer, 0, n);
+            }
+        }
+
+        ModelFiles staged = new ModelFiles(staging, encoderName(), decoderName(), joinerName());
+        if (!valid(staged)) {
+            deleteRecursively(staging);
+            throw new IOException("模型文件校验失败，原文件未删除。请确认解压完整且模型版本正确。");
+        }
+
+        File destination = new File(root, folder);
+        deleteRecursively(destination);
+        if (!staging.renameTo(destination)) {
+            copyDirectory(staging, destination);
+            deleteRecursively(staging);
+        }
+        ModelFiles result = new ModelFiles(destination, encoderName(), decoderName(), joinerName());
+        if (!valid(result)) throw new IOException("模型导入后校验失败");
+        if (listener != null) listener.onProgress("模型文件已导入，等待识别引擎验证加载");
+        return result;
+    }
+
+    private static void findModelFiles(DocumentFile dir, Map<String, DocumentFile> found,
+                                       ProgressListener listener, int depth) throws IOException {
+        if (depth > 12) return;
+        for (DocumentFile child : dir.listFiles()) {
+            if (child.isDirectory()) findModelFiles(child, found, listener, depth + 1);
+            else if (child.isFile()) {
+                String name = child.getName();
+                if (name != null && (name.equals(encoderName()) || name.equals(decoderName())
+                        || name.equals(joinerName()) || name.equals("tokens.txt"))) {
+                    if (!found.containsKey(name)) found.put(name, child);
                 }
             }
-        } catch (Exception e) {
-            throw new IOException("模型解压失败，压缩包已保留，可重新尝试：" + e.getMessage(), e);
         }
-        if (!valid(files)) throw new IOException("模型解压不完整，压缩包已保留，请重新尝试");
-        if (listener != null) listener.onProgress("模型文件校验完成，正在清理压缩包…");
-        if (!ready.delete()) ready.deleteOnExit();
-        if (listener != null) listener.onProgress("本地语音模型已就绪");
-        return files;
+    }
+
+    public static void deleteArchiveAfterSuccessfulLoad(Context context, String key, ProgressListener listener) {
+        File archive = getArchiveFile(context, key);
+        if (archive.isFile()) {
+            if (archive.delete()) {
+                if (listener != null) listener.onProgress("识别引擎加载成功，已删除模型压缩包以节省空间");
+            } else if (listener != null) {
+                listener.onProgress("模型已加载，但压缩包暂时无法删除：" + archive.getAbsolutePath());
+            }
+        }
     }
 
     public static File getModelRoot(Context context) {
@@ -123,44 +158,57 @@ public final class SherpaModelManager {
                 && f.tokens.isFile() && f.tokens.length() > 1000;
     }
 
+    private static void deleteRecursively(File file) {
+        if (file == null || !file.exists()) return;
+        if (file.isDirectory()) {
+            File[] children = file.listFiles();
+            if (children != null) for (File child : children) deleteRecursively(child);
+        }
+        file.delete();
+    }
+
+    private static void copyDirectory(File source, File target) throws IOException {
+        if (source.isDirectory()) {
+            if (!target.exists() && !target.mkdirs()) throw new IOException("无法创建模型目录");
+            File[] children = source.listFiles();
+            if (children != null) for (File child : children) copyDirectory(child, new File(target, child.getName()));
+        } else {
+            try (InputStream in = new FileInputStream(source);
+                 OutputStream out = new FileOutputStream(target)) {
+                byte[] buffer = new byte[128 * 1024];
+                int n;
+                while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
+            }
+        }
+    }
+
     private static void download(String address, File target, ProgressListener listener) throws Exception {
         long offset = target.isFile() ? target.length() : 0L;
         HttpURLConnection c = (HttpURLConnection) new URL(address).openConnection();
-        c.setConnectTimeout(30000);
-        c.setReadTimeout(120000);
-        c.setInstanceFollowRedirects(true);
+        c.setConnectTimeout(30000); c.setReadTimeout(120000); c.setInstanceFollowRedirects(true);
         c.setRequestProperty("User-Agent", "TKLiveTrans Android");
         c.setRequestProperty("Accept-Encoding", "identity");
         if (offset > 0) c.setRequestProperty("Range", "bytes=" + offset + "-");
         try {
             int code = c.getResponseCode();
-            if (offset > 0 && code == HttpURLConnection.HTTP_OK) {
-                // Server ignored Range: restart cleanly rather than append a duplicate full file.
-                offset = 0;
-            } else if (offset > 0 && code != HttpURLConnection.HTTP_PARTIAL) {
-                throw new IOException("续传请求失败 HTTP " + code);
-            } else if (offset == 0 && code != HttpURLConnection.HTTP_OK && code != HttpURLConnection.HTTP_PARTIAL) {
+            if (offset > 0 && code == HttpURLConnection.HTTP_OK) offset = 0;
+            else if (offset > 0 && code != HttpURLConnection.HTTP_PARTIAL) throw new IOException("续传请求失败 HTTP " + code);
+            else if (offset == 0 && code != HttpURLConnection.HTTP_OK && code != HttpURLConnection.HTTP_PARTIAL)
                 throw new IOException("模型下载 HTTP " + code);
-            }
             long responseLength = c.getContentLengthLong();
             long total = responseLength > 0 ? offset + responseLength : -1L;
             try (InputStream in = new BufferedInputStream(c.getInputStream());
                  RandomAccessFile out = new RandomAccessFile(target, "rw")) {
-                if (offset == 0) out.setLength(0);
-                else out.seek(offset);
-                byte[] buffer = new byte[65536];
-                long done = offset;
-                int n, lastBucket = -1;
+                if (offset == 0) out.setLength(0); else out.seek(offset);
+                byte[] buffer = new byte[65536]; long done = offset; int n, lastBucket = -1;
                 long lastReport = System.currentTimeMillis();
                 while ((n = in.read(buffer)) != -1) {
-                    out.write(buffer, 0, n);
-                    done += n;
+                    out.write(buffer, 0, n); done += n;
                     long now = System.currentTimeMillis();
                     if (total > 0) {
-                        int percent = (int) Math.min(100, done * 100 / total);
+                        int percent = (int)Math.min(100, done * 100 / total);
                         if (percent / 2 != lastBucket || now - lastReport >= 1500) {
-                            lastBucket = percent / 2;
-                            lastReport = now;
+                            lastBucket = percent / 2; lastReport = now;
                             if (listener != null) listener.onProgress("下载 " + percent + "%（" + formatMb(done) + " / " + formatMb(total) + " MB）");
                         }
                     } else if (now - lastReport >= 1500) {
@@ -170,12 +218,7 @@ public final class SherpaModelManager {
                 }
             }
             if (total > 0 && target.length() != total) throw new IOException("下载文件长度不完整，已保留已下载部分，可继续续传");
-        } catch (Exception e) {
-            // Keep the partial file so the next attempt can resume.
-            throw e;
-        } finally {
-            c.disconnect();
-        }
+        } finally { c.disconnect(); }
     }
 
     private static String formatMb(long bytes) {
