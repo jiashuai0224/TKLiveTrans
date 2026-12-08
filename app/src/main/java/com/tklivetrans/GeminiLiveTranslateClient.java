@@ -46,7 +46,6 @@ public final class GeminiLiveTranslateClient {
     private final AtomicBoolean isRunning = new AtomicBoolean(false);
     private volatile long sessionStartMs = 0L;
 
-    private final StringBuilder currentOriginal = new StringBuilder();
     private final ScheduledExecutorService translationExecutor = Executors.newSingleThreadScheduledExecutor();
     private final AtomicLong translationRevision = new AtomicLong(0L);
     private ScheduledFuture<?> pendingTranslation;
