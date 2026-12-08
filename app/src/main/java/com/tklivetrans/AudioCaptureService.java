@@ -113,6 +113,7 @@ public final class AudioCaptureService extends Service {
         AudioPlaybackCaptureConfiguration cfg = new AudioPlaybackCaptureConfiguration.Builder(projection)
                 .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
                 .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
                 .build();
 
         running = true;
@@ -160,13 +161,25 @@ public final class AudioCaptureService extends Service {
                     .setAudioPlaybackCaptureConfig(cfg)
                     .build();
 
+            if (record.getState() != AudioRecord.STATE_INITIALIZED) {
+                status("音频初始化失败", "AudioRecord 未初始化，无法读取直播声音", 0);
+                return;
+            }
             byte[] pcmBuf = new byte[CHUNK_BYTES_100MS];
             record.startRecording();
+            if (record.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
+                status("音频启动失败", "AudioRecord 未进入 RECORDSTATE_RECORDING", 0);
+                return;
+            }
             while (running) {
                 int offset = 0;
                 while (offset < CHUNK_BYTES_100MS && running) {
                     int n = record.read(pcmBuf, offset, CHUNK_BYTES_100MS - offset);
-                    if (n <= 0) break;
+                    if (n < 0) {
+                        status("音频读取失败", "AudioRecord.read 错误码：" + n, 0);
+                        break;
+                    }
+                    if (n == 0) break;
                     offset += n;
                 }
                 if (offset <= 0) continue;
@@ -178,10 +191,11 @@ public final class AudioCaptureService extends Service {
                 // Gemini Live performs server-side voice activity detection; stopping
                 // silence packets after a fixed count can prevent VAD from seeing speech
                 // boundaries and can drop low-volume speakers entirely.
+                boolean sessionReady = roomActive && geminiClient != null && geminiClient.isSetupComplete();
                 if (roomActive && geminiClient != null) {
                     geminiClient.sendPcmChunk(pcmBuf, offset);
                 }
-                status("音频采集中", modelId, rmsInt);
+                status("音频采集中", "RMS=" + rmsInt + " · Gemini会话=" + (sessionReady ? "已就绪" : "未就绪/等待连接"), rmsInt);
             }
         } catch (Throwable t) {
             status("音频采集异常", t.getMessage(), 0);
