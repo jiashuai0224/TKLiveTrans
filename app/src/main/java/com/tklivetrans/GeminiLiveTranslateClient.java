@@ -51,6 +51,8 @@ public final class GeminiLiveTranslateClient {
     private ScheduledFuture<?> pendingTranslation;
     private String currentOriginal = "";
     private String interimOriginal = "";
+    // Text already translated from cumulative interim snapshots; strip it from later updates.
+    private String interimCommittedPrefix = "";
 
     public GeminiLiveTranslateClient(Context context, String apiKey, String modelName, String targetLangCode, SubtitleListener listener) {
         this.context = context.getApplicationContext();
@@ -112,6 +114,9 @@ public final class GeminiLiveTranslateClient {
 
     private void reconnect() {
         isSetupComplete.set(false);
+        currentOriginal = "";
+        interimOriginal = "";
+        interimCommittedPrefix = "";
         WebSocket oldWs = this.webSocket;
         this.webSocket = null;
         if (oldWs != null) {
@@ -210,17 +215,31 @@ public final class GeminiLiveTranslateClient {
 
             JSONObject interimTrans = serverContent.optJSONObject("interimInputTranscription");
             if (interimTrans != null) {
-                String interim = interimTrans.optString("text", "");
-                if (!interim.isEmpty()) interimOriginal = interim;
+                String interim = interimTrans.optString("text", "").trim();
+                if (!interim.isEmpty()) {
+                    // Interim transcription is usually a growing snapshot, not a final event.
+                    // Commit bounded phrases while the speaker is still talking.
+                    String remaining = stripCommittedPrefix(interim);
+                    if (remaining == null) {
+                        interimCommittedPrefix = "";
+                        remaining = interim;
+                    }
+                    interimOriginal = remaining;
+                    enqueueInterimSegments();
+                }
             }
 
             JSONObject inputTrans = serverContent.optJSONObject("inputTranscription");
             if (inputTrans != null) {
-                String chunk = inputTrans.optString("text", "");
-                if (!chunk.trim().isEmpty()) {
-                    currentOriginal = (currentOriginal + " " + chunk).trim();
+                String chunk = inputTrans.optString("text", "").trim();
+                if (!chunk.isEmpty()) {
+                    String remaining = stripCommittedPrefix(chunk);
+                    if (remaining == null) remaining = chunk;
+                    if (!remaining.isEmpty()) {
+                        currentOriginal = (currentOriginal + " " + remaining).trim();
+                        enqueueCompletedSegments(false);
+                    }
                     interimOriginal = "";
-                    enqueueCompletedSegments(false);
                 }
             }
 
@@ -231,20 +250,59 @@ public final class GeminiLiveTranslateClient {
                     interimOriginal = "";
                 }
                 enqueueCompletedSegments(true);
+                interimCommittedPrefix = "";
             }
 
             String live = (currentOriginal + " " + interimOriginal).trim();
-            if (!live.isEmpty()) {
-                listener.onSubtitleUpdated(live, "", false);
-                // Translate a short rolling preview while the speaker is still talking.
-                // Finalized semantic segments are queued separately and never cancel one another.
-                if (!turnComplete && live.length() >= 28 && endsAtNaturalPause(interimOriginal)) {
-                    scheduleInterimTranslation(live);
-                }
-            }
+            if (!live.isEmpty()) listener.onSubtitleUpdated(live, "", false);
         } catch (Exception e) {
             Log.e(TAG, "Error parsing server message", e);
         }
+    }
+
+    /** Remove already translated text from a later cumulative interim/final snapshot. */
+    private String stripCommittedPrefix(String snapshot) {
+        if (interimCommittedPrefix == null || interimCommittedPrefix.isEmpty()) return snapshot;
+        String prefix = interimCommittedPrefix;
+        if (snapshot.startsWith(prefix)) return snapshot.substring(prefix.length()).trim();
+        String compactSnapshot = snapshot.replace(" ", "");
+        String compactPrefix = prefix.replace(" ", "");
+        if (compactSnapshot.startsWith(compactPrefix)) {
+            int consumed = 0;
+            int remaining = compactPrefix.length();
+            while (consumed < snapshot.length() && remaining > 0) {
+                if (snapshot.charAt(consumed) != ' ') remaining--;
+                consumed++;
+            }
+            return snapshot.substring(consumed).trim();
+        }
+        return null;
+    }
+
+    private void enqueueInterimSegments() {
+        String buffer = interimOriginal == null ? "" : interimOriginal.trim();
+        while (!buffer.isEmpty()) {
+            int cut = findInterimBoundary(buffer);
+            if (cut <= 0) break;
+            String segment = buffer.substring(0, cut).trim();
+            if (segment.isEmpty()) break;
+            enqueueTranslation(segment);
+            interimCommittedPrefix = (interimCommittedPrefix + " " + segment).trim();
+            buffer = buffer.substring(cut).trim();
+        }
+        interimOriginal = buffer;
+    }
+
+    /** Commit on punctuation, or split long uninterrupted speech at a bounded phrase length. */
+    private int findInterimBoundary(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            if ("。！？!?；;，,.".indexOf(text.charAt(i)) >= 0) return i + 1;
+        }
+        if (text.length() < 36) return -1;
+        int limit = Math.min(48, text.length());
+        int space = text.lastIndexOf(' ', limit);
+        if (space >= 24) return space;
+        return 36;
     }
 
     private boolean endsAtNaturalPause(String text) {
