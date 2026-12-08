@@ -70,7 +70,7 @@ public final class SherpaModelManager {
         if (listener != null) listener.onProgress("下载源：" + sourceName + "；先下载到临时目录，再保存到 Download");
         File packed = new File(context.getCacheDir(), archiveName + ".part");
         download(base + archiveName, packed, listener);
-        publishArchiveToDownloads(context, packed, archiveName);
+        publishArchiveToDownloads(context, packed, archiveName, key);
         if (!packed.delete()) packed.deleteOnExit();
         throw new IOException("模型压缩包下载完成。请用手机解压工具解压，再点击“从本地导入模型”。位置："
                 + getArchiveDisplayPath(key));
@@ -145,6 +145,9 @@ public final class SherpaModelManager {
                 .getString(archiveUriKey(key), null);
         if (value == null) return null;
         Uri uri = Uri.parse(value);
+        if ("file".equals(uri.getScheme())) {
+            return new File(uri.getPath()).isFile() ? uri : null;
+        }
         try (InputStream in = context.getContentResolver().openInputStream(uri)) {
             return in == null ? null : uri;
         } catch (Exception e) {
@@ -154,7 +157,7 @@ public final class SherpaModelManager {
         }
     }
 
-    private static void publishArchiveToDownloads(Context context, File source, String name) throws IOException {
+    private static void publishArchiveToDownloads(Context context, File source, String name, String key) throws IOException {
         if (Build.VERSION.SDK_INT < 29) {
             File downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
             if (!downloads.exists() && !downloads.mkdirs()) throw new IOException("无法创建 Download 文件夹");
@@ -164,7 +167,7 @@ public final class SherpaModelManager {
                 while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
             }
             context.getSharedPreferences("recognition", Context.MODE_PRIVATE).edit()
-                    .putString(archiveUriKey("zh_en"), Uri.fromFile(target).toString()).apply();
+                    .putString(archiveUriKey(key), Uri.fromFile(target).toString()).apply();
             return;
         }
         ContentValues values = new ContentValues();
@@ -188,8 +191,7 @@ public final class SherpaModelManager {
                 ready.put(MediaStore.Downloads.IS_PENDING, 0);
                 context.getContentResolver().update(uri, ready, null, null);
                 context.getSharedPreferences("recognition", Context.MODE_PRIVATE).edit()
-                        .putString(archiveUriKey(name.startsWith("sherpa-onnx-streaming-zipformer-korean") ? "ko" : "zh_en"),
-                                uri.toString()).apply();
+                        .putString(archiveUriKey(key), uri.toString()).apply();
             } else {
                 context.getContentResolver().delete(uri, null, null);
             }
@@ -200,8 +202,10 @@ public final class SherpaModelManager {
         Uri uri = getPublishedArchiveUri(context, key);
         boolean deleted = false;
         if (uri != null) {
-            try { deleted = context.getContentResolver().delete(uri, null, null) > 0; }
-            catch (Exception ignored) {}
+            try {
+                if ("file".equals(uri.getScheme())) deleted = new File(uri.getPath()).delete();
+                else deleted = context.getContentResolver().delete(uri, null, null) > 0;
+            } catch (Exception ignored) {}
         }
         if (deleted) {
             context.getSharedPreferences("recognition", Context.MODE_PRIVATE).edit()
