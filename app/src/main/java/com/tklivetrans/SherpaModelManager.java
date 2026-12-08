@@ -1,7 +1,11 @@
 package com.tklivetrans;
 
 import android.content.Context;
+import android.content.ContentValues;
 import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
+import android.provider.MediaStore;
 import androidx.documentfile.provider.DocumentFile;
 import java.io.*;
 import java.net.HttpURLConnection;
@@ -23,6 +27,10 @@ public final class SherpaModelManager {
     private static final String GITHUB_BASE = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/";
     private static final String HUGGINGFACE_BASE = "https://huggingface.co/xumo/onnx_models/resolve/main/";
     private static final String PREF_SOURCE = "model_download_source";
+    private static String archiveUriKey(String key) { return "model_archive_uri_" + key; }
+    public static String getArchiveDisplayPath(String key) {
+        return "/storage/emulated/0/Download/" + folderFor(key) + ".tar.bz2";
+    }
     private SherpaModelManager() {}
 
     private static String folderFor(String key) {
@@ -49,21 +57,23 @@ public final class SherpaModelManager {
         ModelFiles files = new ModelFiles(dir, encoderName(), decoderName(), joinerName());
         if (valid(files)) return files;
 
-        File ready = getArchiveFile(context, key);
-        if (!ready.isFile() || ready.length() == 0) {
-            String source = getDownloadSource(context);
-            String base = "huggingface".equals(source) ? HUGGINGFACE_BASE : GITHUB_BASE;
-            String sourceName = "huggingface".equals(source) ? "Hugging Face" : "GitHub 官方源";
-            if (listener != null) listener.onProgress("下载源：" + sourceName + "；支持断点续传");
-            File packed = new File(root, ready.getName()
-                    + ("huggingface".equals(source) ? ".huggingface.part" : ".github.part"));
-            download(base + ready.getName(), packed, listener);
-            if (ready.exists() && !ready.delete()) throw new IOException("无法替换旧模型压缩包");
-            if (!packed.renameTo(ready)) throw new IOException("模型压缩包保存失败");
+        String archiveName = folderFor(key) + ".tar.bz2";
+        Uri existing = getPublishedArchiveUri(context, key);
+        if (existing != null) {
+            throw new IOException("模型压缩包已在 Download 文件夹中。请用手机解压工具解压，再点击“从本地导入模型”。位置："
+                    + getArchiveDisplayPath(key));
         }
 
-        throw new IOException("模型压缩包已准备好。请使用手机解压工具解压该文件，再点击“从本地导入模型”。压缩包位置："
-                + ready.getAbsolutePath());
+        String source = getDownloadSource(context);
+        String base = "huggingface".equals(source) ? HUGGINGFACE_BASE : GITHUB_BASE;
+        String sourceName = "huggingface".equals(source) ? "Hugging Face" : "GitHub 官方源";
+        if (listener != null) listener.onProgress("下载源：" + sourceName + "；先下载到临时目录，再保存到 Download");
+        File packed = new File(context.getCacheDir(), archiveName + ".part");
+        download(base + archiveName, packed, listener);
+        publishArchiveToDownloads(context, packed, archiveName);
+        if (!packed.delete()) packed.deleteOnExit();
+        throw new IOException("模型压缩包下载完成。请用手机解压工具解压，再点击“从本地导入模型”。位置："
+                + getArchiveDisplayPath(key));
     }
 
     public static ModelFiles importFromFolder(Context context, Uri treeUri, String key,
@@ -130,14 +140,75 @@ public final class SherpaModelManager {
         }
     }
 
-    public static void deleteArchiveAfterSuccessfulLoad(Context context, String key, ProgressListener listener) {
-        File archive = getArchiveFile(context, key);
-        if (archive.isFile()) {
-            if (archive.delete()) {
-                if (listener != null) listener.onProgress("识别引擎加载成功，已删除模型压缩包以节省空间");
-            } else if (listener != null) {
-                listener.onProgress("模型已加载，但压缩包暂时无法删除：" + archive.getAbsolutePath());
+    private static Uri getPublishedArchiveUri(Context context, String key) {
+        String value = context.getSharedPreferences("recognition", Context.MODE_PRIVATE)
+                .getString(archiveUriKey(key), null);
+        if (value == null) return null;
+        Uri uri = Uri.parse(value);
+        try (InputStream in = context.getContentResolver().openInputStream(uri)) {
+            return in == null ? null : uri;
+        } catch (Exception e) {
+            context.getSharedPreferences("recognition", Context.MODE_PRIVATE).edit()
+                    .remove(archiveUriKey(key)).apply();
+            return null;
+        }
+    }
+
+    private static void publishArchiveToDownloads(Context context, File source, String name) throws IOException {
+        if (Build.VERSION.SDK_INT < 29) {
+            File downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+            if (!downloads.exists() && !downloads.mkdirs()) throw new IOException("无法创建 Download 文件夹");
+            File target = new File(downloads, name);
+            try (InputStream in = new FileInputStream(source); OutputStream out = new FileOutputStream(target)) {
+                byte[] buffer = new byte[256 * 1024]; int n;
+                while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
             }
+            context.getSharedPreferences("recognition", Context.MODE_PRIVATE).edit()
+                    .putString(archiveUriKey("zh_en"), Uri.fromFile(target).toString()).apply();
+            return;
+        }
+        ContentValues values = new ContentValues();
+        values.put(MediaStore.Downloads.DISPLAY_NAME, name);
+        values.put(MediaStore.Downloads.MIME_TYPE, "application/x-bzip2");
+        values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+        values.put(MediaStore.Downloads.IS_PENDING, 1);
+        Uri uri = context.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+        if (uri == null) throw new IOException("无法在 Download 文件夹创建模型压缩包");
+        boolean success = false;
+        try (InputStream in = new BufferedInputStream(new FileInputStream(source));
+             OutputStream out = context.getContentResolver().openOutputStream(uri, "w")) {
+            if (out == null) throw new IOException("无法写入 Download 文件夹");
+            byte[] buffer = new byte[256 * 1024]; int n;
+            while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
+            out.flush();
+            success = true;
+        } finally {
+            if (success) {
+                ContentValues ready = new ContentValues();
+                ready.put(MediaStore.Downloads.IS_PENDING, 0);
+                context.getContentResolver().update(uri, ready, null, null);
+                context.getSharedPreferences("recognition", Context.MODE_PRIVATE).edit()
+                        .putString(archiveUriKey(name.startsWith("sherpa-onnx-streaming-zipformer-korean") ? "ko" : "zh_en"),
+                                uri.toString()).apply();
+            } else {
+                context.getContentResolver().delete(uri, null, null);
+            }
+        }
+    }
+
+    public static void deleteArchiveAfterSuccessfulLoad(Context context, String key, ProgressListener listener) {
+        Uri uri = getPublishedArchiveUri(context, key);
+        boolean deleted = false;
+        if (uri != null) {
+            try { deleted = context.getContentResolver().delete(uri, null, null) > 0; }
+            catch (Exception ignored) {}
+        }
+        if (deleted) {
+            context.getSharedPreferences("recognition", Context.MODE_PRIVATE).edit()
+                    .remove(archiveUriKey(key)).apply();
+            if (listener != null) listener.onProgress("识别引擎加载成功，已删除 Download 中的模型压缩包以节省空间");
+        } else if (uri != null && listener != null) {
+            listener.onProgress("模型已加载，但 Download 中的压缩包暂时无法删除");
         }
     }
 
