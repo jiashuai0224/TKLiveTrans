@@ -20,6 +20,7 @@ public final class EventReceiver extends BroadcastReceiver {
             status.edit()
                     .putLong("module_loaded_time", intent.getLongExtra("time", System.currentTimeMillis()))
                     .putString("module_process", intent.getStringExtra("owner"))
+                    .putBoolean("room_active", false)
                     .apply();
         }
 
