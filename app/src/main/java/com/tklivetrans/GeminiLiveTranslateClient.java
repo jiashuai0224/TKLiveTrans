@@ -8,6 +8,9 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.concurrent.TimeUnit;
+import java.util.LinkedHashSet;
+import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -53,6 +56,7 @@ public final class GeminiLiveTranslateClient {
     private String interimOriginal = "";
     // Text already translated from cumulative interim snapshots; strip it from later updates.
     private String interimCommittedPrefix = "";
+    private final Set<String> translatedSegmentKeys = new LinkedHashSet<>();
 
     public GeminiLiveTranslateClient(Context context, String apiKey, String modelName, String targetLangCode, SubtitleListener listener) {
         this.context = context.getApplicationContext();
@@ -117,6 +121,7 @@ public final class GeminiLiveTranslateClient {
         currentOriginal = "";
         interimOriginal = "";
         interimCommittedPrefix = "";
+        translatedSegmentKeys.clear();
         WebSocket oldWs = this.webSocket;
         this.webSocket = null;
         if (oldWs != null) {
@@ -260,23 +265,39 @@ public final class GeminiLiveTranslateClient {
         }
     }
 
-    /** Remove already translated text from a later cumulative interim/final snapshot. */
+    /** Remove the already translated prefix from later cumulative/final snapshots. */
     private String stripCommittedPrefix(String snapshot) {
         if (interimCommittedPrefix == null || interimCommittedPrefix.isEmpty()) return snapshot;
-        String prefix = interimCommittedPrefix;
-        if (snapshot.startsWith(prefix)) return snapshot.substring(prefix.length()).trim();
-        String compactSnapshot = snapshot.replace(" ", "");
-        String compactPrefix = prefix.replace(" ", "");
-        if (compactSnapshot.startsWith(compactPrefix)) {
-            int consumed = 0;
-            int remaining = compactPrefix.length();
-            while (consumed < snapshot.length() && remaining > 0) {
-                if (snapshot.charAt(consumed) != ' ') remaining--;
-                consumed++;
-            }
-            return snapshot.substring(consumed).trim();
+        String prefix = normalizeForMatch(interimCommittedPrefix);
+        String candidate = normalizeForMatch(snapshot);
+        if (prefix.isEmpty() || candidate.isEmpty()) return snapshot;
+        int common = 0;
+        while (common < prefix.length() && common < candidate.length()
+                && prefix.charAt(common) == candidate.charAt(common)) common++;
+        int required = Math.max(6, Math.round(prefix.length() * 0.60f));
+        if (common < required) {
+            // Do not re-translate a complete utterance merely because Gemini revised
+            // a few earlier words in its final transcription.
+            return "";
         }
-        return null;
+        int consumed = 0;
+        int normalizedCount = 0;
+        while (consumed < snapshot.length() && normalizedCount < common) {
+            char c = Character.toLowerCase(snapshot.charAt(consumed));
+            if (Character.isLetterOrDigit(c)) normalizedCount++;
+            consumed++;
+        }
+        return snapshot.substring(consumed).trim();
+    }
+
+    private String normalizeForMatch(String value) {
+        if (value == null) return "";
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < value.length(); i++) {
+            char c = Character.toLowerCase(value.charAt(i));
+            if (Character.isLetterOrDigit(c)) out.append(c);
+        }
+        return out.toString();
     }
 
     private void enqueueInterimSegments() {
@@ -353,7 +374,16 @@ public final class GeminiLiveTranslateClient {
     private synchronized void enqueueTranslation(String source) {
         if (source == null || source.trim().isEmpty() || !isRunning.get()) return;
         final String segment = source.trim();
-        translationRevision.incrementAndGet(); // invalidate any older interim preview
+        final String key = normalizeForMatch(segment);
+        if (key.isEmpty() || translatedSegmentKeys.contains(key)) return;
+        // Keep a bounded set for the current Live session so punctuation/case changes
+        // cannot cause the same recognized phrase to be translated twice.
+        translatedSegmentKeys.add(key);
+        while (translatedSegmentKeys.size() > 160) {
+            String first = translatedSegmentKeys.iterator().next();
+            translatedSegmentKeys.remove(first);
+        }
+        translationRevision.incrementAndGet();
         translationExecutor.execute(() -> {
             try {
                 String translated = TranslationClient.translate(context, segment);
