@@ -82,7 +82,10 @@ public final class AudioCaptureService extends Service {
                     .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
                     .addMatchingUsage(AudioAttributes.USAGE_GAME).build();
 
-            translator = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS,
+            // Two workers let the newest sentence translate without waiting for a slow
+            // previous network request. The single queued slot is replaced on each
+            // new final utterance, so stale pending translations do not build up.
+            translator = new ThreadPoolExecutor(2, 2, 0, TimeUnit.MILLISECONDS,
                     new ArrayBlockingQueue<>(1), r -> new Thread(r, "TKLiveTrans-Translate"));
             running = true;
             captureThread = new Thread(() -> prepareAndCapture(cfg), "TKLiveTrans-Local-ASR");
@@ -163,13 +166,9 @@ public final class AudioCaptureService extends Service {
                     getSharedPreferences("transcript", MODE_PRIVATE).edit()
                             .putString("text", text).putString("last_text", text)
                             .putString("translated", "").putString("last_translation", "").apply();
-                    if (update.isFinal) {
-                        try { translator.execute(() -> translateAndPublish(text)); }
-                        catch (java.util.concurrent.RejectedExecutionException ignored) { }
-                    }
+                    if (update.isFinal) enqueueLatestTranslation(text);
                 } else if (update.isFinal && !text.isEmpty()) {
-                    try { translator.execute(() -> translateAndPublish(text)); }
-                    catch (java.util.concurrent.RejectedExecutionException ignored) { }
+                    enqueueLatestTranslation(text);
                 }
                 if (update.isFinal) lastShown = "";
             } catch (Throwable e) {
@@ -181,6 +180,17 @@ public final class AudioCaptureService extends Service {
             stopCapture("音频读取结束");
             stopSelf();
         }
+    }
+
+    private void enqueueLatestTranslation(String text) {
+        ThreadPoolExecutor worker = translator;
+        if (worker == null || worker.isShutdown()) return;
+        // Keep only the newest waiting sentence; active requests may finish in parallel,
+        // but translateAndPublish() prevents older results from replacing newer captions.
+        worker.getQueue().clear();
+        worker.purge();
+        try { worker.execute(() -> translateAndPublish(text)); }
+        catch (java.util.concurrent.RejectedExecutionException ignored) { }
     }
 
     private void translateAndPublish(String text) {
