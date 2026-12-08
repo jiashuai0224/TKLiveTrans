@@ -177,6 +177,7 @@ public final class FloatingSubtitleService extends Service {
         scrollView.setVerticalScrollBarEnabled(false);
         scrollView.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
         scrollView.setMaxHeight(maxTranscriptHeight);
+        scrollView.setMinimumHeight(maxTranscriptHeight);
         transcriptContent = new LinearLayout(this);
         transcriptContent.setOrientation(LinearLayout.VERTICAL);
         transcriptContent.setPadding(dp(2), dp(2), dp(5), dp(4));
@@ -316,6 +317,7 @@ public final class FloatingSubtitleService extends Service {
                         Math.min(screenMaxHeight, startY + Math.round(e.getRawY() - downY)));
                 params.width = newWidth;
                 scrollView.setMaxHeight(maxTranscriptHeight);
+                scrollView.setMinimumHeight(maxTranscriptHeight);
                 scrollView.requestLayout();
                 container.requestLayout();
                 try { wm.updateViewLayout(container, params); } catch (Exception ignored) {}
