@@ -7,7 +7,9 @@ import android.util.Log;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.util.concurrent.TimeUnit;\nimport java.util.ArrayList;\nimport java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.Set;
@@ -32,7 +34,8 @@ public final class GeminiLiveTranslateClient {
     private static final long SESSION_REFRESH_INTERVAL_MS = 180_000L;
 
     public interface SubtitleListener {
-        void onSubtitleUpdated(String originalText, String translatedText, boolean isFinal);\n        void onLiveSubtitleFiltered(String remainingText);
+        void onSubtitleUpdated(String originalText, String translatedText, boolean isFinal);
+        void onLiveSubtitleFiltered(String remainingText);
         void onStatusChanged(String status);
         void onError(String message);
     }
@@ -62,7 +65,8 @@ public final class GeminiLiveTranslateClient {
     private String interimOriginal = "";
     // Text already translated from cumulative interim snapshots; strip it from later updates.
     private String interimCommittedPrefix = "";
-    private final Set<String> translatedSegmentKeys = new LinkedHashSet<>();\n    private final List<String> recentSegments = new ArrayList<>();
+    private final Set<String> translatedSegmentKeys = new LinkedHashSet<>();
+    private final List<String> recentSegments = new ArrayList<>();
 
     public GeminiLiveTranslateClient(Context context, String apiKey, String modelName, String targetLangCode, SubtitleListener listener) {
         this.context = context.getApplicationContext();
