@@ -341,9 +341,10 @@ public final class GeminiLiveTranslateClient {
                 && prefix.charAt(common) == candidate.charAt(common)) common++;
         int required = Math.max(6, Math.round(prefix.length() * 0.60f));
         if (common < required) {
-            // Do not re-translate a complete utterance merely because Gemini revised
-            // a few earlier words in its final transcription.
-            return "";
+            // A final transcription may be a delta rather than a cumulative snapshot.
+            // If it does not contain the committed prefix, keep it intact; dropping it
+            // here silently loses the segment and therefore prevents its translation.
+            return snapshot;
         }
         int consumed = 0;
         int normalizedCount = 0;
@@ -458,6 +459,9 @@ public final class GeminiLiveTranslateClient {
                     listener.onSubtitleUpdated(segment, "", true);
                 }
             } catch (Exception e) {
+                synchronized (GeminiLiveTranslateClient.this) {
+                    translatedSegmentKeys.remove(key);
+                }
                 Log.w(TAG, "Segment translation failed: " + e.getMessage());
                 if (isRunning.get()) listener.onError("分段翻译失败: " + e.getMessage());
             }
