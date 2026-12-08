@@ -166,6 +166,7 @@ public final class AudioCaptureService extends Service {
                 return;
             }
             byte[] pcmBuf = new byte[CHUNK_BYTES_100MS];
+            long lastDiagnosticUpdate = 0L;
             record.startRecording();
             if (record.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
                 status("音频启动失败", "AudioRecord 未进入 RECORDSTATE_RECORDING", 0);
@@ -195,7 +196,12 @@ public final class AudioCaptureService extends Service {
                 if (roomActive && geminiClient != null) {
                     geminiClient.sendPcmChunk(pcmBuf, offset);
                 }
-                status("音频采集中", "RMS=" + rmsInt + " · Gemini会话=" + (sessionReady ? "已就绪" : "未就绪/等待连接"), rmsInt);
+                long now = System.currentTimeMillis();
+                if (now - lastDiagnosticUpdate >= 1000L) {
+                    String diagnostics = geminiClient == null ? "Gemini客户端未创建" : geminiClient.getDiagnostics();
+                    status("音频采集中", "RMS=" + rmsInt + " · Gemini会话=" + (sessionReady ? "已就绪" : "未就绪/等待连接") + " · " + diagnostics, rmsInt);
+                    lastDiagnosticUpdate = now;
+                }
             }
         } catch (Throwable t) {
             status("音频采集异常", t.getMessage(), 0);
