@@ -231,13 +231,6 @@ public final class AudioCaptureService extends Service {
                     }
 
                     @Override
-                    public void onLiveSubtitleFiltered(String remainingText) {
-                        if (generation == roomGeneration.get() && roomActive) {
-                            publishFilteredLiveText(remainingText, generation);
-                        }
-                    }
-
-                    @Override
                     public void onStatusChanged(String msg) {
                         if (generation == roomGeneration.get() && roomActive) {
                             status("Gemini Live 运行中", msg, 0);
@@ -297,7 +290,7 @@ public final class AudioCaptureService extends Service {
             // It does not mean the live speech stream has ended. Never clear or
             // overwrite the current live row here: a newer interim phrase may
             // already be visible while this older translation finishes.
-            if (safeOriginal.isEmpty() || displayTranslation.isEmpty()) {
+            if (safeOriginal.isEmpty()) {
                 return;
             }
 
@@ -308,13 +301,23 @@ public final class AudioCaptureService extends Service {
                 history = new JSONArray();
             }
 
-            // Avoid an immediate duplicate if the same completed callback is delivered twice.
+            // Suppress repeated callbacks even when punctuation/spacing differs.
+            // Keep the window short so a speaker repeating a phrase later is retained.
             boolean duplicate = false;
-            JSONObject last = history.optJSONObject(history.length() - 1);
-            if (last != null
-                    && safeOriginal.equals(last.optString("original", ""))
-                    && displayTranslation.equals(last.optString("translated", ""))) {
-                duplicate = true;
+            String sourceKey = normalizeTranscriptKey(safeOriginal);
+            String translationKey = normalizeTranscriptKey(displayTranslation);
+            long now = System.currentTimeMillis();
+            for (int i = history.length() - 1, checked = 0;
+                 i >= 0 && checked < 12; i--, checked++) {
+                JSONObject prior = history.optJSONObject(i);
+                if (prior == null) continue;
+                long priorTime = prior.optLong("time", 0L);
+                if (priorTime > 0L && now - priorTime > 20_000L) break;
+                if (sourceKey.equals(normalizeTranscriptKey(prior.optString("original", "")))
+                        && translationKey.equals(normalizeTranscriptKey(prior.optString("translated", "")))) {
+                    duplicate = true;
+                    break;
+                }
             }
             if (!duplicate) {
                 JSONObject item = new JSONObject();
@@ -338,9 +341,20 @@ public final class AudioCaptureService extends Service {
             return;
         }
 
-        // Interim recognition updates only the live row. Preserve a translation
-        // already shown for the same phrase while newer recognition snapshots arrive.
-        if (safeOriginal.isEmpty()) return;
+        // Interim recognition updates only the live row. An empty snapshot means
+        // the segment was committed; clear only the live row, never the history.
+        if (safeOriginal.isEmpty()) {
+            prefs.edit()
+                    .putString("text", "")
+                    .putString("last_text", "")
+                    .putString("translated", "")
+                    .putString("last_translation", "")
+                    .putString("live_original", "")
+                    .putString("live_translation", "")
+                    .putLong("revision", prefs.getLong("revision", 0L) + 1L)
+                    .apply();
+            return;
+        }
         String previousLiveOriginal = prefs.getString("live_original", "");
         String previousLiveTranslation = prefs.getString("live_translation", "");
         if (displayTranslation.isEmpty() && safeOriginal.equals(previousLiveOriginal)) {
@@ -358,19 +372,14 @@ public final class AudioCaptureService extends Service {
                 .apply();
     }
 
-    private synchronized void publishFilteredLiveText(String remainingText, long generation) {
-        if (generation != roomGeneration.get() || !roomActive) return;
-        SharedPreferences prefs = getSharedPreferences("transcript", MODE_PRIVATE);
-        String safe = remainingText == null ? "" : remainingText.trim();
-        prefs.edit()
-                .putString("text", safe)
-                .putString("last_text", safe)
-                .putString("translated", "")
-                .putString("last_translation", "")
-                .putString("live_original", safe)
-                .putString("live_translation", "")
-                .putLong("revision", prefs.getLong("revision", 0L) + 1L)
-                .apply();
+    private static String normalizeTranscriptKey(String value) {
+        if (value == null) return "";
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < value.length(); i++) {
+            char c = Character.toLowerCase(value.charAt(i));
+            if (Character.isLetterOrDigit(c)) out.append(c);
+        }
+        return out.toString();
     }
 
     private static double calculateRmsPcm16(byte[] pcm, int len) {
