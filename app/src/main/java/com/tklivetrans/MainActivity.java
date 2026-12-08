@@ -282,16 +282,16 @@ public final class MainActivity extends Activity {
         SharedPreferences sp = getSharedPreferences("subtitle_settings", MODE_PRIVATE);
         translatedColorSetting.setSelection(colorIndex(sp.getInt("translated_color", Color.WHITE)));
         originalColorSetting.setSelection(colorIndex(sp.getInt("original_color", Color.WHITE)));
-        translatedSizeSetting.setProgress(Math.max(0, sp.getInt("translated_size", 20) - 12));
-        originalSizeSetting.setProgress(Math.max(0, sp.getInt("original_size", 15) - 12));
+        translatedSizeSetting.setProgress(Math.max(0, sp.getInt("translated_size", 12) - 8));
+        originalSizeSetting.setProgress(Math.max(0, sp.getInt("original_size", 10) - 8));
     }
 
     private void saveSubtitleSettings() {
         getSharedPreferences("subtitle_settings", MODE_PRIVATE).edit()
                 .putInt("translated_color", COLOR_VALUES[translatedColorSetting.getSelectedItemPosition()])
                 .putInt("original_color", COLOR_VALUES[originalColorSetting.getSelectedItemPosition()])
-                .putInt("translated_size", translatedSizeSetting.getProgress() + 12)
-                .putInt("original_size", originalSizeSetting.getProgress() + 12)
+                 .putInt("translated_size", translatedSizeSetting.getProgress() + 8)
+                 .putInt("original_size", originalSizeSetting.getProgress() + 8)
                 .apply();
         updatePreview();
         if ("showing".equals(getSharedPreferences("status", MODE_PRIVATE).getString("floating_service", ""))) {
@@ -304,9 +304,9 @@ public final class MainActivity extends Activity {
         if (previewOrig == null || previewTrans == null) return;
         previewOrig.setVisibility(View.VISIBLE);
         previewOrig.setTextColor(COLOR_VALUES[originalColorSetting.getSelectedItemPosition()]);
-        previewOrig.setTextSize(originalSizeSetting.getProgress() + 12);
+        previewOrig.setTextSize(originalSizeSetting.getProgress() + 8);
         previewTrans.setTextColor(COLOR_VALUES[translatedColorSetting.getSelectedItemPosition()]);
-        previewTrans.setTextSize(translatedSizeSetting.getProgress() + 12);
+        previewTrans.setTextSize(translatedSizeSetting.getProgress() + 8);
     }
 
     private void requestShowFloatingSubtitle() {
