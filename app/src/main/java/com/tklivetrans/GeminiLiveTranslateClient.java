@@ -177,7 +177,7 @@ public final class GeminiLiveTranslateClient {
             JSONObject setup = new JSONObject();
             setup.put("model", modelName);
             JSONObject inputConfig = new JSONObject();
-            inputConfig.put("mode", "SMART");
+            inputConfig.put("mode", "VERBATIM");
             setup.put("inputAudioTranscription", inputConfig);
 
             // Use the dedicated low-latency transcription stream. Translation is handled
@@ -210,6 +210,7 @@ public final class GeminiLiveTranslateClient {
             if (serverContent == null) return;
 
             boolean changed = false;
+            boolean finalizedChunk = false;
             JSONObject interimTrans = serverContent.optJSONObject("interimInputTranscription");
             if (interimTrans != null) {
                 String interim = interimTrans.optString("text", "");
@@ -227,19 +228,19 @@ public final class GeminiLiveTranslateClient {
                     currentOriginal += chunk;
                     interimOriginal = "";
                     changed = true;
+                    finalizedChunk = true;
                 }
             }
 
             boolean turnComplete = serverContent.optBoolean("turnComplete", false);
             String snapshot = (currentOriginal + interimOriginal).trim();
-            if (changed && !snapshot.isEmpty()) {
-                scheduleTranslation(snapshot, false, 650L);
-            }
-            if (turnComplete && !snapshot.isEmpty()) {
-                // Final pass translates the complete utterance, allowing context-based correction.
-                scheduleTranslation(snapshot, true, 0L);
-                currentOriginal = "";
-                interimOriginal = "";
+            if (!snapshot.isEmpty()) {
+                if (finalizedChunk || turnComplete) {
+                    // Wait briefly for out-of-order transcription updates, then commit the utterance.
+                    scheduleTranslation(snapshot, true, 900L);
+                } else if (changed) {
+                    scheduleTranslation(snapshot, false, 650L);
+                }
             }
         } catch (Exception e) {
             Log.e(TAG, "Error parsing server message", e);
@@ -256,6 +257,14 @@ public final class GeminiLiveTranslateClient {
                 String translated = TranslationClient.translate(context, snapshot);
                 if (isRunning.get() && translationRevision.get() == revision && !translated.isEmpty()) {
                     listener.onSubtitleUpdated(snapshot, translated, isFinal);
+                    if (isFinal) {
+                        synchronized (GeminiLiveTranslateClient.this) {
+                            if ((currentOriginal + interimOriginal).trim().equals(snapshot)) {
+                                currentOriginal = "";
+                                interimOriginal = "";
+                            }
+                        }
+                    }
                 }
             } catch (Exception e) {
                 Log.w(TAG, "Incremental translation failed: " + e.getMessage());
