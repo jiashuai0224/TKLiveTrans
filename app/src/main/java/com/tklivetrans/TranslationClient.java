@@ -33,8 +33,8 @@ public final class TranslationClient {
 
         HttpURLConnection connection = (HttpURLConnection) new URL(address).openConnection();
         connection.setRequestMethod("GET");
-        connection.setConnectTimeout(12000);
-        connection.setReadTimeout(20000);
+        connection.setConnectTimeout(8000);
+        connection.setReadTimeout(12000);
         connection.setRequestProperty("User-Agent",
                 "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36");
         connection.setRequestProperty("Accept", "application/json,text/plain,*/*");
