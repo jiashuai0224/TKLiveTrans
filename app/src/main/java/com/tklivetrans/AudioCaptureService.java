@@ -6,7 +6,13 @@ import android.content.pm.ServiceInfo;
 import android.media.*;
 import android.media.projection.*;
 import android.os.*;
-import java.util.Arrays;
+
+import com.k2fsa.sherpa.onnx.SileroVadModelConfig;
+import com.k2fsa.sherpa.onnx.SpeechSegment;
+import com.k2fsa.sherpa.onnx.Vad;
+import com.k2fsa.sherpa.onnx.VadModelConfig;
+
+import java.util.Locale;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -16,8 +22,7 @@ public final class AudioCaptureService extends Service {
     public static final String EXTRA_RESULT_CODE="result_code", EXTRA_RESULT_DATA="result_data";
     private static final String CHANNEL="asr";
     private static final int SAMPLE_RATE=16000;
-    private static final int WINDOW_SAMPLES=80000; // 5 seconds
-    private static final int HOP_SAMPLES=48000;    // new window every 3 seconds, 2 seconds overlap
+    private static final int VAD_WINDOW=512;
     private volatile boolean running;
     private volatile AudioRecord recorder;
     private volatile MediaProjection projection;
@@ -25,7 +30,9 @@ public final class AudioCaptureService extends Service {
     private volatile ThreadPoolExecutor translator;
     private volatile ThreadPoolExecutor recognitionExecutor;
     private volatile WhisperOfflineRecognizer localRecognizer;
-    private volatile String previousWindowText="";
+    private volatile Vad speechVad;
+    private volatile String lastAcceptedNormalized="";
+    private volatile long lastAcceptedAt;
 
     @Override public void onCreate() {
         super.onCreate();
@@ -68,7 +75,9 @@ public final class AudioCaptureService extends Service {
             getSharedPreferences("transcript", MODE_PRIVATE).edit()
                     .putString("text", "").putString("last_text", "")
                     .putString("translated", "").putString("last_translation", "").apply();
-            startForeground(4300, notification("正在准备 Whisper 多语言识别"),
+            lastAcceptedNormalized="";
+            lastAcceptedAt=0;
+            startForeground(4300, notification("正在准备语音过滤和多语言识别"),
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
             projection = ((MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE)).getMediaProjection(code, data);
             projection.registerCallback(new MediaProjection.Callback() {
@@ -99,11 +108,30 @@ public final class AudioCaptureService extends Service {
     private void prepareAndCapture(AudioPlaybackCaptureConfiguration cfg) {
         try {
             WhisperModelManager.ModelFiles files = WhisperModelManager.ensureInstalled(this,
-                    message -> status("多语言模型准备中", message, 0));
+                    message -> status("语音过滤模型准备中", message, 0));
             if (!running) return;
+
             localRecognizer = new WhisperOfflineRecognizer(files);
+            SileroVadModelConfig silero = SileroVadModelConfig.builder()
+                    .setModel(files.vad.getAbsolutePath())
+                    .setThreshold(0.60f)
+                    .setMinSilenceDuration(0.35f)
+                    .setMinSpeechDuration(0.60f)
+                    .setMaxSpeechDuration(5.0f)
+                    .setWindowSize(VAD_WINDOW)
+                    .build();
+            VadModelConfig vadConfig = VadModelConfig.builder()
+                    .setSileroVadModelConfig(silero)
+                    .setSampleRate(SAMPLE_RATE)
+                    .setNumThreads(1)
+                    .setDebug(false)
+                    .setProvider("cpu")
+                    .build();
+            speechVad = new Vad(vadConfig);
+
             recognitionExecutor = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS,
                     new ArrayBlockingQueue<>(1), r -> new Thread(r, "TKLiveTrans-Whisper-ASR"));
+
             AudioFormat format = new AudioFormat.Builder()
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                     .setSampleRate(SAMPLE_RATE)
@@ -115,14 +143,18 @@ public final class AudioCaptureService extends Service {
             if (recorder.getState() != AudioRecord.STATE_INITIALIZED)
                 throw new IllegalStateException("AudioRecord 初始化失败");
             recorder.startRecording();
-            status("多语言本地识别运行中",
-                    "引擎：Whisper Tiny multilingual；自动识别语种；约每 3 秒提交一次音频窗口；语音不上传识别服务器。", 0);
+            status("语音过滤 + 多语言识别运行中",
+                    "Silero VAD 先检测人声片段，再交给 Whisper；短静音、低音量和常见幻觉文本会被过滤。", 0);
             captureLoop();
         } catch (Throwable e) {
             if (running) status("本地识别启动失败", e.getClass().getSimpleName() + ": " + e.getMessage(), 0);
             stopCapture(null);
             stopSelf();
         } finally {
+            Vad oldVad = speechVad;
+            speechVad = null;
+            try { if (oldVad != null) oldVad.release(); } catch (Throwable ignored) {}
+
             ThreadPoolExecutor worker = recognitionExecutor;
             recognitionExecutor = null;
             if (worker != null) {
@@ -154,28 +186,37 @@ public final class AudioCaptureService extends Service {
     }
 
     private void captureLoop() {
-        short[] pcm = new short[1600]; // 100 ms at 16 kHz
-        short[] window = new short[WINDOW_SAMPLES];
-        int filled = 0;
+        short[] readBuffer = new short[1600];
+        short[] frame = new short[VAD_WINDOW];
+        int frameFilled = 0;
+        float[] vadFrame = new float[VAD_WINDOW];
         while (running && recorder != null) {
-            int n = recorder.read(pcm, 0, pcm.length);
+            int n = recorder.read(readBuffer, 0, readBuffer.length);
             if (n < 0) {
                 if (running) status("音频读取失败", "AudioRecord.read=" + n, 0);
                 break;
             }
             if (n == 0) continue;
-            int offset = 0;
-            while (offset < n) {
-                int count = Math.min(n - offset, WINDOW_SAMPLES - filled);
-                System.arraycopy(pcm, offset, window, filled, count);
-                filled += count;
-                offset += count;
-                if (filled == WINDOW_SAMPLES) {
-                    enqueueRecognition(Arrays.copyOf(window, WINDOW_SAMPLES));
-                    System.arraycopy(window, HOP_SAMPLES, window, 0, WINDOW_SAMPLES - HOP_SAMPLES);
-                    filled = WINDOW_SAMPLES - HOP_SAMPLES;
+            int offset=0;
+            while(offset<n) {
+                int count=Math.min(n-offset,VAD_WINDOW-frameFilled);
+                System.arraycopy(readBuffer,offset,frame,frameFilled,count);
+                frameFilled+=count;
+                offset+=count;
+                if(frameFilled==VAD_WINDOW) {
+                    for(int i=0;i<VAD_WINDOW;i++) vadFrame[i]=frame[i]/32768.0f;
+                    Vad vad=speechVad;
+                    if(vad!=null) {
+                        vad.acceptWaveform(vadFrame);
+                        drainSpeechSegments(vad);
+                    }
+                    frameFilled=0;
                 }
             }
+        }
+        Vad vad=speechVad;
+        if(vad!=null) {
+            try { vad.flush(); drainSpeechSegments(vad); } catch(Throwable ignored) {}
         }
         if (running) {
             stopCapture("音频读取结束");
@@ -183,25 +224,49 @@ public final class AudioCaptureService extends Service {
         }
     }
 
-    private void enqueueRecognition(short[] audioWindow) {
+    private void drainSpeechSegments(Vad vad) {
+        while(!vad.empty()) {
+            SpeechSegment segment=vad.front();
+            float[] samples=segment.getSamples();
+            if(samples!=null && isUsableSpeech(samples)) enqueueRecognition(samples.clone());
+            vad.pop();
+        }
+    }
+
+    private static boolean isUsableSpeech(float[] samples) {
+        if(samples.length < 8000) return false; // at least 0.5 second
+        double energy=0;
+        float peak=0;
+        for(float value:samples) {
+            energy+=(double)value*value;
+            peak=Math.max(peak,Math.abs(value));
+        }
+        double rms=Math.sqrt(energy/samples.length);
+        return rms>=0.008 && peak>=0.025;
+    }
+
+    private void enqueueRecognition(float[] audioSegment) {
         ThreadPoolExecutor worker = recognitionExecutor;
         if (worker == null || worker.isShutdown()) return;
-        // Keep one pending window at most. If inference is slower than live audio,
-        // discard stale pending audio rather than accumulating subtitle delay.
+        // A slow phone should skip stale segments instead of building a long subtitle backlog.
         worker.getQueue().clear();
         worker.purge();
-        try { worker.execute(() -> recognizeAndTranslate(audioWindow)); }
+        try { worker.execute(() -> recognizeAndTranslate(audioSegment)); }
         catch (java.util.concurrent.RejectedExecutionException ignored) { }
     }
 
-    private void recognizeAndTranslate(short[] audioWindow) {
+    private void recognizeAndTranslate(float[] audioSegment) {
         WhisperOfflineRecognizer recognizer = localRecognizer;
         if (!running || recognizer == null) return;
         try {
-            String raw = recognizer.recognize(audioWindow);
-            String text = removeLeadingOverlap(previousWindowText, raw);
+            String raw = recognizer.recognize(audioSegment);
+            String text = filterUnreliableText(raw);
             if (text.isEmpty()) return;
-            previousWindowText = raw;
+            String normalized=normalizeForCompare(text);
+            long now=SystemClock.elapsedRealtime();
+            if(normalized.equals(lastAcceptedNormalized) && now-lastAcceptedAt<7000) return;
+            lastAcceptedNormalized=normalized;
+            lastAcceptedAt=now;
             getSharedPreferences("transcript", MODE_PRIVATE).edit()
                     .putString("text", text).putString("last_text", text)
                     .putString("translated", "").putString("last_translation", "").apply();
@@ -211,19 +276,46 @@ public final class AudioCaptureService extends Service {
         }
     }
 
-    private static String removeLeadingOverlap(String previous, String current) {
-        if (current == null) return "";
-        String next = current.trim();
-        if (next.isEmpty() || previous == null || previous.isEmpty()) return next;
-        int max = Math.min(previous.length(), next.length());
-        for (int length = max; length >= 3; length--) {
-            String suffix = previous.substring(previous.length() - length).trim();
-            if (suffix.length() < 3) continue;
-            if (next.regionMatches(true, 0, suffix, 0, suffix.length())) {
-                return next.substring(suffix.length()).trim();
+    private static String filterUnreliableText(String raw) {
+        if(raw==null) return "";
+        String text=raw.trim();
+        if(text.isEmpty()) return "";
+        String lower=text.toLowerCase(Locale.ROOT).replaceAll("\\s+"," ").trim();
+        String compact=normalizeForCompare(lower);
+        if(compact.isEmpty() || compact.length()<2) return "";
+
+        // Common Whisper outputs hallucinated over silence, music, or video outros.
+        String[] rejected={
+                "thankyouforwatching","thanksforwatching","pleasesubscribe",
+                "subscribe tomychannel","likeshareandsubscribe","likeandsubscribe",
+                "字幕由amaraorg社群提供","字幕由am ar aorg社群提供","请订阅我的频道",
+                "感谢观看","谢谢观看","下期再见","ご視聴ありがとうございました",
+                "시청해주셔서감사합니다","다음영상에서만나요"
+        };
+        for(String phrase:rejected) if(compact.contains(normalizeForCompare(phrase))) return "";
+
+        // Do not publish explicit sound/music labels emitted by ASR.
+        String label=lower.replaceAll("[\\[\\](){}♪♫🎵🎶]"," ").replaceAll("[.!?,，。\\s]+"," ").trim();
+        if(label.matches("^(music|background music|instrumental|singing|song|lyrics|applause|laughter|silence|no speech|音乐|背景音乐|伴奏|歌词|唱歌|掌声|笑声|静音)$")) return "";
+
+        // Reject pathological repeated-character / repeated-phrase hallucinations.
+        for(int size=2;size<=Math.min(16,compact.length()/3);size++) {
+            if(compact.length()%size==0) {
+                String unit=compact.substring(0,size);
+                if(compact.equals(unit.repeat(compact.length()/size)) && compact.length()/size>=3) return "";
             }
         }
-        return next;
+        String[] words=lower.split("[^\\p{L}\\p{N}']+");
+        if(words.length>=6) {
+            int repeated=0;
+            for(int i=1;i<words.length;i++) if(words[i].equals(words[i-1])) repeated++;
+            if(repeated>=3) return "";
+        }
+        return text;
+    }
+
+    private static String normalizeForCompare(String text) {
+        return text.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]","");
     }
 
     private void enqueueLatestTranslation(String text) {
