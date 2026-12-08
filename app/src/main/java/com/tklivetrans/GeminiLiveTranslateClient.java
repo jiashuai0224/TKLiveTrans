@@ -189,10 +189,13 @@ public final class GeminiLiveTranslateClient {
             inputConfig.put("mode", "VERBATIM");
             setup.put("inputAudioTranscription", inputConfig);
 
-            // Use the dedicated low-latency transcription stream. Translation is handled
-            // separately from rolling transcript snapshots so interim text can be revised.
+            // Gemini 3.5 Transcribe is text-only. Gemini 4 Live is a native-audio
+            // model, so request AUDIO while consuming only its input transcription stream.
+            // All transcript segmentation, deduplication, and translation remain client-side.
             JSONObject generationConfig = new JSONObject();
-            generationConfig.put("responseModalities", new JSONArray().put("TEXT"));
+            boolean nativeAudioModel = modelName.contains("gemini-4-live");
+            generationConfig.put("responseModalities",
+                    new JSONArray().put(nativeAudioModel ? "AUDIO" : "TEXT"));
             setup.put("generationConfig", generationConfig);
 
             JSONObject root = new JSONObject();
