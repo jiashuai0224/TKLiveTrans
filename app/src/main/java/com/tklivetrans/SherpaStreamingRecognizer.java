@@ -36,7 +36,9 @@ public final class SherpaStreamingRecognizer implements AutoCloseable {
         OnlineRecognizerConfig config = new OnlineRecognizerConfig();
         config.setModelConfig(model);
         config.setEnableEndpoint(true);
-        config.setDecodingMethod("greedy_search");
+        // Modified beam search considers multiple token paths and can improve accuracy over greedy search.
+        // A small beam keeps CPU use reasonable on mid-range Android devices.
+        config.setDecodingMethod("modified_beam_search");
         config.setMaxActivePaths(4);
 
         // null AssetManager tells sherpa-onnx to load the model from absolute app-private file paths.
