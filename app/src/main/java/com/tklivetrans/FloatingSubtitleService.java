@@ -100,7 +100,9 @@ public final class FloatingSubtitleService extends Service {
         readyUntil=android.os.SystemClock.uptimeMillis()+3500;
         LinearLayout container=new LinearLayout(this);container.setOrientation(LinearLayout.VERTICAL);container.setGravity(Gravity.CENTER);
         container.setPadding(dp(12),dp(7),dp(12),dp(7));
+        // Keep a stable touch target even when both subtitle TextViews are GONE.
         container.setMinimumWidth(dp(220));
+        container.setMinimumHeight(dp(44));
         GradientDrawable panelBg=new GradientDrawable();
         panelBg.setColor(0x99000000);panelBg.setCornerRadius(dp(10));
         container.setBackground(panelBg);
@@ -108,7 +110,9 @@ public final class FloatingSubtitleService extends Service {
         originalView=new TextView(this);originalView.setTextColor(originalColor);originalView.setTextSize(originalSize);originalView.setGravity(Gravity.CENTER);originalView.setTypeface(Typeface.DEFAULT,Typeface.BOLD);originalView.setShadowLayer(4f,1f,2f,Color.BLACK);originalView.setMaxLines(3);
         translatedView=new TextView(this);translatedView.setText("字幕窗口已就绪");translatedView.setTextColor(translatedColor);translatedView.setTextSize(translatedSize);translatedView.setGravity(Gravity.CENTER);translatedView.setTypeface(Typeface.DEFAULT,Typeface.BOLD);translatedView.setShadowLayer(4f,1f,2f,Color.BLACK);translatedView.setMaxLines(3);
         captions.addView(originalView,new LinearLayout.LayoutParams(-1,-2));captions.addView(translatedView,new LinearLayout.LayoutParams(-1,-2));container.addView(captions,new LinearLayout.LayoutParams(-1,-2));
-        captions.setOnTouchListener(this::dragTouch);
+        // Attach drag handling to the outer panel, not the text container.
+        // The text container can collapse to zero height when no subtitle is available.
+        container.setOnTouchListener(this::dragTouch);
         int type=Build.VERSION.SDK_INT>=26?WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY:WindowManager.LayoutParams.TYPE_PHONE;
         params=new WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT,WindowManager.LayoutParams.WRAP_CONTENT,type,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,PixelFormat.TRANSLUCENT);
         params.gravity=Gravity.TOP|Gravity.CENTER_HORIZONTAL;params.x=0;params.y=dp(110);
