@@ -68,7 +68,7 @@ public final class MainActivity extends Activity {
         languageAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         asrLanguageSetting.setAdapter(languageAdapter);
         keyCard.addView(asrLanguageSetting,match());
-        addLabel(keyCard,"本地模型下载位置");
+        addLabel(keyCard,"模型文件加载位置");
         modelStorageSetting=new Spinner(this);
         ArrayAdapter<String> storageAdapter=new ArrayAdapter<String>(this,android.R.layout.simple_spinner_item,
                 new String[]{"应用内部存储（私有目录）","手机存储（Android/data 应用目录）"});
@@ -89,7 +89,7 @@ public final class MainActivity extends Activity {
             @Override public void onNothingSelected(AdapterView<?> parent){}
         });
         keyCard.addView(modelDownloadSetting,match());
-        TextView downloadHint=label("下载中断后会保留已下载部分。下载完成后请用手机解压工具解压，再导入模型。建议先选择“手机存储”位置，方便文件管理器访问 Android/data 下的压缩包。",11,MUTED,false);
+        TextView downloadHint=label("模型压缩包固定下载到 /storage/emulated/0/Download/。下载完成后用手机解压工具解压，再选择解压后的模型文件夹导入；模型文件会复制到下方显示的识别引擎目录。",11,MUTED,false);
         LinearLayout.LayoutParams downloadHintParams=match();downloadHintParams.topMargin=dp(6);keyCard.addView(downloadHint,downloadHintParams);
         modelPathText=label("",11,MUTED,false);
         LinearLayout.LayoutParams modelPathParams=match();modelPathParams.topMargin=dp(7);keyCard.addView(modelPathText,modelPathParams);
@@ -181,8 +181,8 @@ public final class MainActivity extends Activity {
     private void refreshModelPathLabel(){
         if(modelPathText==null)return;
         java.io.File dir=SherpaModelManager.getModelRoot(this);
-        String note="模型目录：\n"+dir.getAbsolutePath();
-        if(!dir.exists())note+="\n（首次下载时自动创建）";
+        String key=getSharedPreferences("recognition",MODE_PRIVATE).getString("model","zh_en");\n        String note="压缩包下载目录：\n"+SherpaModelManager.getArchiveDisplayPath(key)+"\n\n模型文件加载目录：\n"+dir.getAbsolutePath();
+        if(!dir.exists())note+="\n（首次导入时自动创建）";
         modelPathText.setText(note);
     }
     private void requestShowFloatingSubtitle(){
