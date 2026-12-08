@@ -46,7 +46,15 @@ public final class AudioCaptureService extends Service {
     }
 
     private synchronized void startCapture(int code, Intent data) {
-        if (running) return;
+        if (running) {
+            status("识别已在运行", "无需重复启动。", 0);
+            return;
+        }
+        // Do not overlap a new capture session with a worker that is still cleaning up.
+        if (captureThread != null && captureThread.isAlive()) {
+            status("正在结束上一次识别", "请稍等片刻，再重新开启本地实时识别。", 0);
+            return;
+        }
         if (Build.VERSION.SDK_INT < 29) {
             status("不支持", "需要 Android 10 或更高版本", 0);
             stopSelf();
@@ -61,8 +69,12 @@ public final class AudioCaptureService extends Service {
             projection = ((MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE)).getMediaProjection(code, data);
             projection.registerCallback(new MediaProjection.Callback() {
                 @Override public void onStop() {
-                    stopCapture("系统音频捕获已停止");
-                    stopSelf();
+                    // projection.stop() in our own cleanup also triggers this callback.
+                    // Only handle an unexpected system stop while capture is still active.
+                    if (running) {
+                        stopCapture("系统音频捕获已停止");
+                        stopSelf();
+                    }
                 }
             }, new Handler(Looper.getMainLooper()));
 
@@ -108,6 +120,25 @@ public final class AudioCaptureService extends Service {
             if (running) status("本地识别启动失败", e.getClass().getSimpleName() + ": " + e.getMessage(), 0);
             stopCapture(null);
             stopSelf();
+        } finally {
+            // The capture worker owns final release. External stop requests only stop()
+            // the AudioRecord to unblock read(); they must not release native resources
+            // while this worker may still be using them.
+            AudioRecord oldRecorder = recorder;
+            recorder = null;
+            try {
+                if (oldRecorder != null) {
+                    try { oldRecorder.stop(); } catch (Throwable ignored) {}
+                    oldRecorder.release();
+                }
+            } catch (Throwable ignored) {}
+            SherpaStreamingRecognizer oldRecognizer = localRecognizer;
+            localRecognizer = null;
+            try { if (oldRecognizer != null) oldRecognizer.close(); } catch (Throwable ignored) {}
+            captureThread = null;
+            if (!running) {
+                try { stopForeground(true); } catch (Throwable ignored) {}
+            }
         }
     }
 
@@ -117,7 +148,7 @@ public final class AudioCaptureService extends Service {
         while (running && recorder != null) {
             int n = recorder.read(pcm, 0, pcm.length);
             if (n < 0) {
-                status("音频读取失败", "AudioRecord.read=" + n, 0);
+                if (running) status("音频读取失败", "AudioRecord.read=" + n, 0);
                 break;
             }
             if (n == 0) continue;
@@ -164,10 +195,24 @@ public final class AudioCaptureService extends Service {
 
     private synchronized void stopCapture(String message) {
         running = false;
-        try { if (recorder != null) { recorder.stop(); recorder.release(); } } catch (Throwable ignored) {}
-        recorder = null;
-        try { if (localRecognizer != null) localRecognizer.close(); } catch (Throwable ignored) {}
-        localRecognizer = null;
+
+        // Stop recording to unblock AudioRecord.read(), but let the capture worker
+        // release AudioRecord and the native Sherpa recognizer after it has exited.
+        AudioRecord activeRecorder = recorder;
+        boolean calledFromCaptureWorker = Thread.currentThread() == captureThread;
+        if (activeRecorder != null) {
+            try { activeRecorder.stop(); } catch (Throwable ignored) {}
+            if (calledFromCaptureWorker) {
+                try { activeRecorder.release(); } catch (Throwable ignored) {}
+                recorder = null;
+            }
+        }
+        if (calledFromCaptureWorker) {
+            SherpaStreamingRecognizer activeRecognizer = localRecognizer;
+            localRecognizer = null;
+            try { if (activeRecognizer != null) activeRecognizer.close(); } catch (Throwable ignored) {}
+        }
+
         if (translator != null) { translator.shutdownNow(); translator = null; }
         MediaProjection oldProjection = projection;
         projection = null;
