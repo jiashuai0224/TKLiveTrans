@@ -302,7 +302,10 @@ public final class AudioCaptureService extends Service {
         for(int size=2;size<=Math.min(16,compact.length()/3);size++) {
             if(compact.length()%size==0) {
                 String unit=compact.substring(0,size);
-                if(compact.equals(unit.repeat(compact.length()/size)) && compact.length()/size>=3) return "";
+                int repeats=compact.length()/size;
+                boolean same=true;
+                for(int i=size;i<compact.length() && same;i++) if(compact.charAt(i)!=unit.charAt(i%size)) same=false;
+                if(same && repeats>=3) return "";
             }
         }
         String[] words=lower.split("[^\\p{L}\\p{N}']+");
