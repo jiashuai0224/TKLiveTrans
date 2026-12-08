@@ -283,54 +283,72 @@ public final class AudioCaptureService extends Service {
         if (generation != roomGeneration.get() || !roomActive) return;
         SharedPreferences prefs = getSharedPreferences("transcript", MODE_PRIVATE);
         String safeOriginal = originalText == null ? "" : originalText.trim();
-        // Empty interim callbacks can arrive between transcription events. They must
-        // not erase the last visible subtitle or make the floating panel appear blank.
-        if (!isFinal && safeOriginal.isEmpty()) return;
-        String previousLiveOriginal = prefs.getString("live_original", "");
-        String previousLiveTranslation = prefs.getString("live_translation", "");
-        String displayTranslation = translatedText == null ? "" : translatedText;
-        // Keep a translation while the same interim phrase is being refreshed with
-        // an empty translation field; clear it only when the source phrase changes.
-        if (!isFinal && displayTranslation.isEmpty()
-                && safeOriginal.equals(previousLiveOriginal)) {
-            displayTranslation = previousLiveTranslation;
-        }
-        SharedPreferences.Editor editor = prefs.edit()
-                .putString("text", safeOriginal)
-                .putString("last_text", safeOriginal)
-                .putString("translated", displayTranslation)
-                .putString("last_translation", displayTranslation)
-                .putLong("revision", prefs.getLong("revision", 0L) + 1L);
+        String displayTranslation = translatedText == null ? "" : translatedText.trim();
 
         if (isFinal) {
+            // A final callback means that ONE translation segment has completed.
+            // It does not mean the live speech stream has ended. Never clear or
+            // overwrite the current live row here: a newer interim phrase may
+            // already be visible while this older translation finishes.
+            if (safeOriginal.isEmpty() || displayTranslation.isEmpty()) {
+                return;
+            }
+
             JSONArray history;
             try {
                 history = new JSONArray(prefs.getString("history_json", "[]"));
             } catch (Exception e) {
                 history = new JSONArray();
             }
-            if (originalText != null && !originalText.trim().isEmpty()) {
+
+            // Avoid an immediate duplicate if the same completed callback is delivered twice.
+            boolean duplicate = false;
+            JSONObject last = history.optJSONObject(history.length() - 1);
+            if (last != null
+                    && safeOriginal.equals(last.optString("original", ""))
+                    && displayTranslation.equals(last.optString("translated", ""))) {
+                duplicate = true;
+            }
+            if (!duplicate) {
                 JSONObject item = new JSONObject();
                 try {
-                    item.put("original", originalText.trim());
-                    item.put("translated", displayTranslation.trim());
+                    item.put("original", safeOriginal);
+                    item.put("translated", displayTranslation);
                     item.put("time", System.currentTimeMillis());
                     history.put(item);
                 } catch (Exception ignored) {}
             }
+
             JSONArray trimmed = new JSONArray();
-            int start = Math.max(0, history.length() - MAX_HISTORY_ITEMS);
-            for (int i = start; i < history.length(); i++) {
+            int first = Math.max(0, history.length() - MAX_HISTORY_ITEMS);
+            for (int i = first; i < history.length(); i++) {
                 trimmed.put(history.opt(i));
             }
-            editor.putString("history_json", trimmed.toString())
-                    .putString("live_original", "")
-                    .putString("live_translation", "");
-        } else {
-            editor.putString("live_original", safeOriginal)
-                    .putString("live_translation", displayTranslation);
+            prefs.edit()
+                    .putString("history_json", trimmed.toString())
+                    .putLong("revision", prefs.getLong("revision", 0L) + 1L)
+                    .apply();
+            return;
         }
-        editor.apply();
+
+        // Interim recognition updates only the live row. Preserve a translation
+        // already shown for the same phrase while newer recognition snapshots arrive.
+        if (safeOriginal.isEmpty()) return;
+        String previousLiveOriginal = prefs.getString("live_original", "");
+        String previousLiveTranslation = prefs.getString("live_translation", "");
+        if (displayTranslation.isEmpty() && safeOriginal.equals(previousLiveOriginal)) {
+            displayTranslation = previousLiveTranslation;
+        }
+
+        prefs.edit()
+                .putString("text", safeOriginal)
+                .putString("last_text", safeOriginal)
+                .putString("translated", displayTranslation)
+                .putString("last_translation", displayTranslation)
+                .putString("live_original", safeOriginal)
+                .putString("live_translation", displayTranslation)
+                .putLong("revision", prefs.getLong("revision", 0L) + 1L)
+                .apply();
     }
 
     private static double calculateRmsPcm16(byte[] pcm, int len) {
