@@ -41,12 +41,10 @@ public final class MainActivity extends Activity {
             0xFFFFFFFF, 0xFFFFE066, 0xFF25F4EE, 0xFF4ADE80, 0xFFFB923C, 0xFFF472B6, 0xFFFE2C55
     };
     private static final String[] LIVE_MODEL_LABELS = {
-            "gemini-3.5-transcribe-live（低延迟实时识别 + 增量翻译）",
-            "gemini-4-live（实时语音识别 + 增量翻译）"
+            "gemini-3.5-transcribe-live（低延迟实时识别 + 增量翻译）"
     };
     private static final String[] LIVE_MODEL_IDS = {
-            "models/gemini-3.5-transcribe-live",
-            "models/gemini-4-live"
+            "models/gemini-3.5-transcribe-live"
     };
 
     private EditText geminiKeyInput;
@@ -135,7 +133,7 @@ public final class MainActivity extends Activity {
         previewBox.setGravity(Gravity.CENTER_HORIZONTAL);
         previewBox.setPadding(dp(14), dp(10), dp(14), dp(10));
         previewBox.setBackground(round(0xCC0B0F1A, 0x33FFFFFF, 14));
-        previewOrig = label("主播原文预览", 14, 0xFFCBD5E1, false);
+        previewOrig = label("Hello everyone, welcome to the live!", 14, 0xFFCBD5E1, false);
         previewTrans = label("大家好，欢迎来到直播间！", 19, 0xFFFFFFFF, true);
         previewBox.addView(previewOrig);
         previewBox.addView(previewTrans);
