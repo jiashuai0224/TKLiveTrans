@@ -17,10 +17,12 @@ public final class WhisperModelManager {
         public final File encoder;
         public final File decoder;
         public final File tokens;
+        public final File vad;
         ModelFiles(File dir) {
             encoder = new File(dir, "tiny-encoder.int8.onnx");
             decoder = new File(dir, "tiny-decoder.int8.onnx");
             tokens = new File(dir, "tiny-tokens.txt");
+            vad = new File(dir, "silero_vad.onnx");
         }
     }
 
@@ -51,6 +53,9 @@ public final class WhisperModelManager {
         downloadIfNeeded(BASE + "tiny-tokens.txt", files.tokens, 100_000L,
                 "正在下载多语言词表", listener);
 
+        downloadIfNeeded("https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx",
+                files.vad, 100_000L, "正在下载 Silero 语音活动检测模型（用于过滤背景音乐和静音）", listener);
+
         if (!valid(files)) throw new IOException("模型文件校验失败，请检查网络后重试");
         if (listener != null) listener.onProgress("Whisper Tiny 多语言模型下载并校验成功");
         return files;
@@ -59,7 +64,8 @@ public final class WhisperModelManager {
     private static boolean valid(ModelFiles f) {
         return f.encoder.isFile() && f.encoder.length() > 5_000_000L
                 && f.decoder.isFile() && f.decoder.length() > 50_000_000L
-                && f.tokens.isFile() && f.tokens.length() > 100_000L;
+                && f.tokens.isFile() && f.tokens.length() > 100_000L
+                && f.vad.isFile() && f.vad.length() > 100_000L;
     }
 
     private static void downloadIfNeeded(String address, File target, long minimumBytes,
