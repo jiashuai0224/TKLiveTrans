@@ -224,7 +224,6 @@ public final class FloatingSubtitleService extends Service {
         container.addView(footer, new LinearLayout.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT));
 
-        scrollView.setOnTouchListener(this::panelTouch);
         scrollView.setOnScrollChangeListener((View v, int sx, int sy, int oldSx, int oldSy) -> {
             int range = Math.max(0, scrollView.getChildAt(0).getHeight() - scrollView.getHeight());
             boolean atBottom = range <= 0 || sy >= range - dp(3);
@@ -563,6 +562,7 @@ public final class FloatingSubtitleService extends Service {
             setOnTouchListener((v, event) -> {
                 switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
+                        revealBackground();
                         longPressArmed = true;
                         draggingWindow = false;
                         dragDownRawX = event.getRawX();
@@ -591,11 +591,8 @@ public final class FloatingSubtitleService extends Service {
                         boolean wasDragging = draggingWindow;
                         longPressArmed = false;
                         draggingWindow = false;
-                        if (wasDragging) {
-                            releaseBackground();
-                            return true;
-                        }
-                        return false;
+                        releaseBackground();
+                        return wasDragging;
                     default:
                         return draggingWindow;
                 }
