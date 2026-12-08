@@ -559,48 +559,71 @@ public final class FloatingSubtitleService extends Service {
 
         BoundedScrollView(android.content.Context context) {
             super(context);
-            setOnTouchListener((v, event) -> {
-                switch (event.getActionMasked()) {
-                    case MotionEvent.ACTION_DOWN:
-                        revealBackground();
-                        longPressArmed = true;
-                        draggingWindow = false;
-                        dragDownRawX = event.getRawX();
-                        dragDownRawY = event.getRawY();
-                        dragStartWindowX = params == null ? 0 : params.x;
-                        dragStartWindowY = params == null ? 0 : params.y;
-                        handler.removeCallbacks(beginWindowDrag);
-                        handler.postDelayed(beginWindowDrag, 500L);
-                        return false;
-                    case MotionEvent.ACTION_MOVE:
-                        if (draggingWindow && params != null && wm != null && container != null) {
-                            params.x = dragStartWindowX + Math.round(event.getRawX() - dragDownRawX);
-                            params.y = dragStartWindowY + Math.round(event.getRawY() - dragDownRawY);
-                            try { wm.updateViewLayout(container, params); } catch (Exception ignored) {}
-                            return true;
-                        }
-                        if (Math.abs(event.getRawX() - dragDownRawX) > dp(8)
-                                || Math.abs(event.getRawY() - dragDownRawY) > dp(8)) {
-                            longPressArmed = false;
-                            handler.removeCallbacks(beginWindowDrag);
-                        }
-                        return false;
-                    case MotionEvent.ACTION_UP:
-                    case MotionEvent.ACTION_CANCEL:
-                        handler.removeCallbacks(beginWindowDrag);
-                        boolean wasDragging = draggingWindow;
-                        longPressArmed = false;
-                        draggingWindow = false;
-                        releaseBackground();
-                        return wasDragging;
-                    default:
-                        return draggingWindow;
-                }
-            });
         }
 
         void setMaxHeight(int value) {
             maxHeight = value;
+        }
+
+        @Override
+        public boolean onInterceptTouchEvent(MotionEvent event) {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    longPressArmed = true;
+                    draggingWindow = false;
+                    dragDownRawX = event.getRawX();
+                    dragDownRawY = event.getRawY();
+                    dragStartWindowX = params == null ? 0 : params.x;
+                    dragStartWindowY = params == null ? 0 : params.y;
+                    revealBackground();
+                    handler.removeCallbacks(beginWindowDrag);
+                    handler.postDelayed(beginWindowDrag, 500L);
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    if (draggingWindow) return true;
+                    if (Math.abs(event.getRawX() - dragDownRawX) > dp(8)
+                            || Math.abs(event.getRawY() - dragDownRawY) > dp(8)) {
+                        longPressArmed = false;
+                        handler.removeCallbacks(beginWindowDrag);
+                    }
+                    break;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    handler.removeCallbacks(beginWindowDrag);
+                    break;
+            }
+            return super.onInterceptTouchEvent(event);
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent event) {
+            if (draggingWindow) {
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_MOVE:
+                        if (params != null && wm != null && container != null) {
+                            params.x = dragStartWindowX + Math.round(event.getRawX() - dragDownRawX);
+                            params.y = dragStartWindowY + Math.round(event.getRawY() - dragDownRawY);
+                            try { wm.updateViewLayout(container, params); } catch (Exception ignored) {}
+                        }
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        draggingWindow = false;
+                        longPressArmed = false;
+                        handler.removeCallbacks(beginWindowDrag);
+                        releaseBackground();
+                        return true;
+                    default:
+                        return true;
+                }
+            }
+            if (event.getActionMasked() == MotionEvent.ACTION_UP
+                    || event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+                longPressArmed = false;
+                handler.removeCallbacks(beginWindowDrag);
+                releaseBackground();
+            }
+            return super.onTouchEvent(event);
         }
 
         @Override
@@ -609,7 +632,6 @@ public final class FloatingSubtitleService extends Service {
             super.onMeasure(widthMeasureSpec, cappedHeight);
         }
     }
-
     private final class SubtitleScrollbar extends View {
         private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint thumbPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
