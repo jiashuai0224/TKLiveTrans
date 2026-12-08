@@ -33,7 +33,11 @@ public final class WhisperOfflineRecognizer implements AutoCloseable {
         if (pcm == null || pcm.length == 0) return "";
         float[] samples = new float[pcm.length];
         for (int i = 0; i < pcm.length; i++) samples[i] = pcm[i] / 32768.0f;
+        return recognize(samples);
+    }
 
+    public synchronized String recognize(float[] samples) {
+        if (samples == null || samples.length == 0) return "";
         OfflineStream stream = recognizer.createStream();
         try {
             stream.acceptWaveform(samples, 16000);
