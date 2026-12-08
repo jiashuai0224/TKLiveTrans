@@ -27,7 +27,6 @@ public final class MainActivity extends Activity {
     private static final int[] COLOR_VALUES={0xFFFFFFFF,0xFFFFFF00,0xFF00FFFF,0xFF7CFC00,0xFFFF8C00,0xFFFF69B4,0xFFFF5555};
     private TextView status,audioStatus,transcript,moduleStatus,versionStatus,operationStatus;
     private EditText testText;
-    private Spinner asrLanguageSetting,modelStorageSetting,modelDownloadSetting;
     private TextView modelPathText;
     private boolean pendingShowSubtitle=false;
     private CheckBox showOriginalSetting;
@@ -56,86 +55,40 @@ public final class MainActivity extends Activity {
         TextView brand=label("TK  /  LIVE TRANSLATOR",12,ACCENT,true);hero.addView(brand);
         TextView title=label("直播实时字幕",29,TEXT,true);LinearLayout.LayoutParams tp=new LinearLayout.LayoutParams(-1,-2);tp.topMargin=dp(12);hero.addView(title,tp);
         TextView subtitle=label("本地实时识别主播语音 · 翻译为简体中文字幕",13,0xFFC4D0E4,false);LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(-1,-2);sp.topMargin=dp(8);hero.addView(subtitle,sp);
-        TextView chip=label("●  选择识别语种     ●  简体中文字幕",11,ACCENT,true);LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-1,-2);cp.topMargin=dp(18);hero.addView(chip,cp);
+        TextView chip=label("●  多语言自动识别     ●  简体中文字幕",11,ACCENT,true);LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-1,-2);cp.topMargin=dp(18);hero.addView(chip,cp);
         root.addView(hero,match());space(root,18);
 
         section(root,"01","识别与翻译");
         LinearLayout keyCard=card(root);
-        addLabel(keyCard,"本地流式识别语种");
-        asrLanguageSetting=new Spinner(this);
-        ArrayAdapter<String> languageAdapter=new ArrayAdapter<String>(this,android.R.layout.simple_spinner_item,
-                new String[]{"中英双语（推荐）","韩语"});
-        languageAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        asrLanguageSetting.setAdapter(languageAdapter);
-        keyCard.addView(asrLanguageSetting,match());
-        addLabel(keyCard,"模型文件加载位置");
-        modelStorageSetting=new Spinner(this);
-        ArrayAdapter<String> storageAdapter=new ArrayAdapter<String>(this,android.R.layout.simple_spinner_item,
-                new String[]{"应用内部存储（私有目录）","手机存储（Android/data 应用目录）"});
-        storageAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        modelStorageSetting.setAdapter(storageAdapter);
-        keyCard.addView(modelStorageSetting,match());
-        addLabel(keyCard,"本地模型下载源");
-        modelDownloadSetting=new Spinner(this);
-        ArrayAdapter<String> downloadAdapter=new ArrayAdapter<String>(this,android.R.layout.simple_spinner_item,
-                new String[]{"GitHub 官方源","Hugging Face 镜像源"});
-        downloadAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        modelDownloadSetting.setAdapter(downloadAdapter);
-        modelDownloadSetting.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
-            @Override public void onItemSelected(AdapterView<?> parent,View view,int position,long id){
-                getSharedPreferences("recognition",MODE_PRIVATE).edit()
-                        .putString("model_download_source",position==1?"huggingface":"github").apply();
-            }
-            @Override public void onNothingSelected(AdapterView<?> parent){}
-        });
-        keyCard.addView(modelDownloadSetting,match());
-        TextView downloadHint=label("模型压缩包固定下载到 /storage/emulated/0/Download/。下载完成后用手机解压工具解压，再选择解压后的模型文件夹导入；模型文件会复制到下方显示的识别引擎目录。",11,MUTED,false);
-        LinearLayout.LayoutParams downloadHintParams=match();downloadHintParams.topMargin=dp(6);keyCard.addView(downloadHint,downloadHintParams);
-        modelPathText=label("",11,MUTED,false);
-        LinearLayout.LayoutParams modelPathParams=match();modelPathParams.topMargin=dp(7);keyCard.addView(modelPathText,modelPathParams);
-        Button downloadModel=actionButton("下载所选模型压缩包",true);
+        addLabel(keyCard,"本地语音识别模型");
+        TextView modelDescription=label("Whisper Tiny 多语言模型：自动识别泰语、越南语、西班牙语、英语、韩语、日语等常见语言。首次使用自动下载约 103 MB 模型文件，之后可离线识别。",11,MUTED,false);
+        keyCard.addView(modelDescription,match());
+        modelPathText=label("模型保存位置：\\n"+WhisperModelManager.getModelRoot(this).getAbsolutePath(),11,MUTED,false);
+        LinearLayout.LayoutParams modelPathParams=match();modelPathParams.topMargin=dp(8);keyCard.addView(modelPathText,modelPathParams);
+        Button downloadModel=actionButton("下载 / 检查多语言模型",true);
         LinearLayout.LayoutParams downloadModelParams=match();downloadModelParams.topMargin=dp(10);keyCard.addView(downloadModel,downloadModelParams);
         downloadModel.setOnClickListener(v->{
-            saveTranslationSettings();
-            String key=getSharedPreferences("recognition",MODE_PRIVATE).getString("model","zh_en");
             downloadModel.setEnabled(false);
-            setMessage("正在准备模型压缩包…");
+            setMessage("正在准备 Whisper Tiny 多语言模型…");
             new Thread(()->{
                 try{
-                    SherpaModelManager.ensureInstalled(this,key,message->runOnUiThread(()->setMessage(message)));
+                    WhisperModelManager.ensureInstalled(this,message->runOnUiThread(()->setMessage(message)));
+                    runOnUiThread(()->setMessage("多语言模型已准备好，可以开始识别。"));
                 }catch(Exception e){
-                    String message=e.getMessage()==null?"模型下载或准备失败":e.getMessage();
-                    runOnUiThread(()->setMessage(message));
+                    String message=e.getMessage()==null?"模型下载失败":e.getMessage();
+                    runOnUiThread(()->setMessage("模型准备失败："+message));
                 }finally{
                     runOnUiThread(()->downloadModel.setEnabled(true));
                 }
-            },"TKLT-Model-Download").start();
+            },"TKLT-Whisper-Model-Download").start();
         });
-        Button importModel=actionButton("从手机解压目录导入模型",false);
-        LinearLayout.LayoutParams importModelParams=match();importModelParams.topMargin=dp(10);keyCard.addView(importModel,importModelParams);
-        importModel.setOnClickListener(v->{
-            try{
-                Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-                pick.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-                startActivityForResult(pick,REQUEST_MODEL_FOLDER);
-                setMessage("请选择手机解压工具解压后的模型文件夹。");
-            }catch(Exception e){setMessage("无法打开文件夹选择器："+e.getMessage());}
-        });
-        modelStorageSetting.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
-            @Override public void onItemSelected(AdapterView<?> parent,View view,int position,long id){
-                getSharedPreferences("recognition",MODE_PRIVATE).edit()
-                        .putString("model_storage",position==1?"external":"internal").apply();
-                refreshModelPathLabel();
-            }
-            @Override public void onNothingSelected(AdapterView<?> parent){}
-        });
-        TextView provider=label("语音识别：Sherpa-ONNX 本地流式识别（免费，不需要 API Key）\n翻译：Google 翻译网络接口 → 简体中文\n首次使用会下载所选语种模型，建议使用 Wi-Fi。",12,MUTED,false);
+        TextView provider=label("语音识别：OpenAI Whisper Tiny 多语言模型（手机本地运行，免费，无需 API Key）\n翻译：Google 翻译网络接口 → 简体中文（需要联网）\n首次使用自动下载模型，之后语音识别可离线运行。",12,MUTED,false);
         LinearLayout.LayoutParams providerParams=match();providerParams.topMargin=dp(10);keyCard.addView(provider,providerParams);
-        TextView voiceNote=label("中英双语和韩语使用不同的本地模型。当前版本尚未集成真正的人声/伴奏分离，背景音乐或歌词与主播声音重叠时仍可能识别出来。后台下载、识别和过滤状态不会显示在直播字幕上。",11,MUTED,false);
+        TextView voiceNote=label("Whisper 使用多语言自动检测。为兼顾手机性能，采用约 5 秒音频窗口、每 3 秒更新一次；若手机处理速度跟不上，系统会丢弃过期窗口以避免字幕延迟不断累积。当前尚未集成人声/伴奏分离，背景音乐可能影响识别。",11,MUTED,false);
         LinearLayout.LayoutParams voiceParams=match();voiceParams.topMargin=dp(8);keyCard.addView(voiceNote,voiceParams);
 
         LinearLayout actions=new LinearLayout(this);actions.setOrientation(LinearLayout.VERTICAL);actions.setPadding(0,dp(12),0,0);
-        Button start=actionButton("▶   开始本地实时识别与翻译",true);
+        Button start=actionButton("▶   开始本地多语言实时识别与翻译",true);
         start.setOnClickListener(v->{try{saveTranslationSettings();}catch(Exception e){setMessage("设置保存失败："+e.getMessage());return;}beginPermissionFlow();});
         actions.addView(start,match());
         Button stop=actionButton("■   停止语音采集",false);stop.setOnClickListener(v->{Intent i=new Intent(this,AudioCaptureService.class);i.setAction(AudioCaptureService.ACTION_STOP);startService(i);setMessage("正在停止采集…");});LinearLayout.LayoutParams bp=match();bp.topMargin=dp(8);actions.addView(stop,bp);
@@ -178,14 +131,6 @@ public final class MainActivity extends Activity {
         setContentView(scroll);loadTranslationSettings();loadSubtitleSettings();updateStatus();updateModuleStatus();
     }
 
-    private void refreshModelPathLabel(){
-        if(modelPathText==null)return;
-        java.io.File dir=SherpaModelManager.getModelRoot(this);
-        String key=getSharedPreferences("recognition",MODE_PRIVATE).getString("model","zh_en");
-        String note="压缩包下载目录：\n"+SherpaModelManager.getArchiveDisplayPath(key)+"\n\n模型文件加载目录：\n"+dir.getAbsolutePath();
-        if(!dir.exists())note+="\n（首次导入时自动创建）";
-        modelPathText.setText(note);
-    }
     private void requestShowFloatingSubtitle(){
         if(android.provider.Settings.canDrawOverlays(this)){
             pendingShowSubtitle=false;
@@ -228,37 +173,15 @@ public final class MainActivity extends Activity {
     private void saveSubtitleSettings(){getSharedPreferences("subtitle_settings",MODE_PRIVATE).edit().putBoolean("show_original",showOriginalSetting.isChecked()).putInt("translated_color",COLOR_VALUES[translatedColorSetting.getSelectedItemPosition()]).putInt("original_color",COLOR_VALUES[originalColorSetting.getSelectedItemPosition()]).putInt("translated_size",translatedSizeSetting.getProgress()+14).putInt("original_size",originalSizeSetting.getProgress()+14).apply();setMessage("字幕样式已保存，悬浮字幕会自动应用。");}
     private void loadTranslationSettings(){
         getSharedPreferences("translation",MODE_PRIVATE).edit().putString("target","zh-CN").remove("provider").apply();
-        if(asrLanguageSetting!=null){String model=getSharedPreferences("recognition",MODE_PRIVATE).getString("model","zh_en");asrLanguageSetting.setSelection("ko".equals(model)?1:0);}
-        if(modelStorageSetting!=null){String location=getSharedPreferences("recognition",MODE_PRIVATE).getString("model_storage","internal");modelStorageSetting.setSelection("external".equals(location)?1:0);refreshModelPathLabel();}
-        if(modelDownloadSetting!=null){String source=SherpaModelManager.getDownloadSource(this);modelDownloadSetting.setSelection("huggingface".equals(source)?1:0);}
     }
     private void saveTranslationSettings(){
         getSharedPreferences("translation",MODE_PRIVATE).edit().putString("target","zh-CN").remove("provider").apply();
-        if(asrLanguageSetting!=null)getSharedPreferences("recognition",MODE_PRIVATE).edit().putString("model",asrLanguageSetting.getSelectedItemPosition()==1?"ko":"zh_en").apply();
-        if(modelStorageSetting!=null)getSharedPreferences("recognition",MODE_PRIVATE).edit().putString("model_storage",modelStorageSetting.getSelectedItemPosition()==1?"external":"internal").apply();
-        if(modelDownloadSetting!=null)getSharedPreferences("recognition",MODE_PRIVATE).edit().putString("model_download_source",modelDownloadSetting.getSelectedItemPosition()==1?"huggingface":"github").apply();
     }
     private void testTranslation(){String sample=testText.getText().toString().trim();if(sample.isEmpty()){setMessage("请输入测试文本");return;}setMessage("正在测试免费翻译接口…");new Thread(()->{try{String result=TranslationClient.test(this,sample);runOnUiThread(()->setMessage("翻译测试成功：\n"+result));}catch(Exception e){runOnUiThread(()->setMessage("翻译失败："+e.getMessage()));}},"TKLT-Translate-Test").start();}
     private void beginPermissionFlow(){if(Build.VERSION.SDK_INT<29){setMessage("需要 Android 10 或更高版本");return;}if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},REQUEST_RECORD_AUDIO);return;}requestProjectionConsent();}
     private void requestProjectionConsent(){MediaProjectionManager m=(MediaProjectionManager)getSystemService(MEDIA_PROJECTION_SERVICE);startActivityForResult(m.createScreenCaptureIntent(),REQUEST_MEDIA_PROJECTION);}
     @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==REQUEST_RECORD_AUDIO){if(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED)requestProjectionConsent();else setMessage("未获得录音权限");}}
     @Override protected void onActivityResult(int r,int c,Intent d){super.onActivityResult(r,c,d);
-        if(r==REQUEST_MODEL_FOLDER){
-            if(c==RESULT_OK && d!=null && d.getData()!=null){
-                android.net.Uri uri=d.getData();
-                try{getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(Exception ignored){}
-                String key=getSharedPreferences("recognition",MODE_PRIVATE).getString("model","zh_en");
-                setMessage("正在导入模型文件，请保持 APP 在前台…");
-                new Thread(()->{
-                    try{
-                        SherpaModelManager.ModelFiles files=SherpaModelManager.importFromFolder(this,uri,key,
-                                message->runOnUiThread(()->setMessage(message)));
-                        runOnUiThread(()->setMessage("模型文件导入成功。下次开始识别时会初始化引擎并验证模型。"));
-                    }catch(Exception e){runOnUiThread(()->setMessage("模型导入失败："+e.getMessage()));}
-                },"TKLT-Model-Import").start();
-            }else setMessage("已取消模型文件夹选择");
-            return;
-        }
         if(r==REQUEST_MEDIA_PROJECTION){if(c==RESULT_OK&&d!=null){Intent s=new Intent(this,AudioCaptureService.class).setAction(AudioCaptureService.ACTION_START);s.putExtra(AudioCaptureService.EXTRA_RESULT_CODE,c);s.putExtra(AudioCaptureService.EXTRA_RESULT_DATA,d);if(Build.VERSION.SDK_INT>=26)startForegroundService(s);else startService(s);setMessage("已授权，正在启动本地流式识别与翻译…");}else setMessage("已取消系统捕获授权");}}
     @Override protected void onResume(){
         super.onResume();
