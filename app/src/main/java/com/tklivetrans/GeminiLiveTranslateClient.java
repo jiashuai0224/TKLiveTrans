@@ -295,6 +295,7 @@ public final class GeminiLiveTranslateClient {
     private synchronized void enqueueTranslation(String source) {
         if (source == null || source.trim().isEmpty() || !isRunning.get()) return;
         final String segment = source.trim();
+        translationRevision.incrementAndGet(); // invalidate any older interim preview
         translationExecutor.execute(() -> {
             try {
                 String translated = TranslationClient.translate(context, segment);
@@ -314,10 +315,11 @@ public final class GeminiLiveTranslateClient {
         if (source == null || source.trim().isEmpty() || !isRunning.get()) return;
         if (pendingTranslation != null) pendingTranslation.cancel(false);
         final String snapshot = source.trim();
+        final long revision = translationRevision.incrementAndGet();
         pendingTranslation = translationExecutor.schedule(() -> {
             try {
                 String translated = TranslationClient.translate(context, snapshot);
-                if (isRunning.get() && !translated.isEmpty()) {
+                if (isRunning.get() && translationRevision.get() == revision && !translated.isEmpty()) {
                     listener.onSubtitleUpdated(snapshot, translated, false);
                 }
             } catch (Exception e) {
