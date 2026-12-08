@@ -48,6 +48,12 @@ public final class GeminiLiveTranslateClient {
     private final AtomicBoolean isSetupComplete = new AtomicBoolean(false);
     private final AtomicBoolean isRunning = new AtomicBoolean(false);
     private volatile long sessionStartMs = 0L;
+    private final AtomicLong audioChunksSent = new AtomicLong(0L);
+    private final AtomicLong audioSendRejected = new AtomicLong(0L);
+    private final AtomicLong serverMessagesReceived = new AtomicLong(0L);
+    private final AtomicLong transcriptionEventsReceived = new AtomicLong(0L);
+    private volatile String lastServerEvent = "尚未收到服务器消息";
+    private volatile String lastTranscription = "";
 
     private final ScheduledExecutorService translationExecutor = Executors.newSingleThreadScheduledExecutor();
     private final AtomicLong translationRevision = new AtomicLong(0L);
@@ -95,6 +101,15 @@ public final class GeminiLiveTranslateClient {
         return isRunning.get() && isSetupComplete.get();
     }
 
+    public String getDiagnostics() {
+        return "发送音频包=" + audioChunksSent.get()
+                + " · 发送失败=" + audioSendRejected.get()
+                + " · 服务器消息=" + serverMessagesReceived.get()
+                + " · 转写事件=" + transcriptionEventsReceived.get()
+                + " · 最近事件=" + lastServerEvent
+                + (lastTranscription.isEmpty() ? "" : " · 最近转写=" + lastTranscription);
+    }
+
     public void sendPcmChunk(byte[] pcmBytes, int length) {
         if (!isRunning.get() || !isSetupComplete.get()) return;
         if (sessionStartMs > 0 && (System.currentTimeMillis() - sessionStartMs) > SESSION_REFRESH_INTERVAL_MS) {
@@ -114,7 +129,11 @@ public final class GeminiLiveTranslateClient {
 
             JSONObject root = new JSONObject();
             root.put("realtimeInput", realtimeInput);
-            ws.send(root.toString());
+            if (ws.send(root.toString())) {
+                audioChunksSent.incrementAndGet();
+            } else {
+                audioSendRejected.incrementAndGet();
+            }
         } catch (Exception e) {
             Log.e(TAG, "Failed to send audio chunk", e);
         }
@@ -218,6 +237,12 @@ public final class GeminiLiveTranslateClient {
     private synchronized void handleServerMessage(String jsonText) {
         try {
             JSONObject root = new JSONObject(jsonText);
+            serverMessagesReceived.incrementAndGet();
+            if (root.has("setupComplete")) lastServerEvent = "setupComplete";
+            else if (root.has("serverContent")) lastServerEvent = "serverContent";
+            else if (root.has("error")) lastServerEvent = "error";
+            else if (root.has("goAway")) lastServerEvent = "goAway";
+            else lastServerEvent = root.keys().hasNext() ? root.keys().next() : "空消息";
             JSONObject protocolError = root.optJSONObject("error");
             if (protocolError != null) {
                 String errorMessage = protocolError.optString("message", protocolError.toString());
@@ -242,6 +267,10 @@ public final class GeminiLiveTranslateClient {
             if (interimTrans != null) {
                 String interim = interimTrans.optString("text", "").trim();
                 if (!interim.isEmpty()) {
+                    transcriptionEventsReceived.incrementAndGet();
+                    lastTranscription = interim.length() > 64 ? interim.substring(0, 64) : interim;
+                }
+                if (!interim.isEmpty()) {
                     // Interim transcription is usually a growing snapshot, not a final event.
                     // Commit bounded phrases while the speaker is still talking.
                     String remaining = stripCommittedPrefix(interim);
@@ -257,6 +286,10 @@ public final class GeminiLiveTranslateClient {
             JSONObject inputTrans = serverContent.optJSONObject("inputTranscription");
             if (inputTrans != null) {
                 String chunk = inputTrans.optString("text", "").trim();
+                if (!chunk.isEmpty()) {
+                    transcriptionEventsReceived.incrementAndGet();
+                    lastTranscription = chunk.length() > 64 ? chunk.substring(0, 64) : chunk;
+                }
                 if (!chunk.isEmpty()) {
                     String remaining = stripCommittedPrefix(chunk);
                     if (remaining == null) remaining = chunk;
