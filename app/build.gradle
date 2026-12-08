@@ -13,8 +13,8 @@ android {
         applicationId 'com.tklivetrans'
         minSdk 26
         targetSdk 32
-        versionCode 5
-        versionName '0.2.4-accuracy'
+        versionCode 6
+        versionName '0.2.5-latency'
     }
 }
 
