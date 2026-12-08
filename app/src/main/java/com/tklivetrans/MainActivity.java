@@ -10,6 +10,8 @@ import android.graphics.drawable.GradientDrawable;
 import android.media.projection.MediaProjectionManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -31,6 +33,15 @@ public final class MainActivity extends Activity {
     private CheckBox showOriginalSetting;
     private Spinner originalColorSetting,translatedColorSetting;
     private SeekBar originalSizeSetting,translatedSizeSetting;
+    private final Handler statusHandler=new Handler(Looper.getMainLooper());
+    private final Runnable statusRefreshTask=new Runnable(){
+        @Override public void run(){
+            if(!isFinishing() && status!=null){
+                updateStatus();
+                statusHandler.postDelayed(this,1000L);
+            }
+        }
+    };
 
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
@@ -204,13 +215,19 @@ public final class MainActivity extends Activity {
     @Override protected void onActivityResult(int r,int c,Intent d){super.onActivityResult(r,c,d);if(r==REQUEST_MEDIA_PROJECTION){if(c==RESULT_OK&&d!=null){Intent s=new Intent(this,AudioCaptureService.class).setAction(AudioCaptureService.ACTION_START);s.putExtra(AudioCaptureService.EXTRA_RESULT_CODE,c);s.putExtra(AudioCaptureService.EXTRA_RESULT_DATA,d);if(Build.VERSION.SDK_INT>=26)startForegroundService(s);else startService(s);setMessage("已授权，正在启动本地流式识别与翻译…");}else setMessage("已取消系统捕获授权");}}
     @Override protected void onResume(){
         super.onResume();
-        updateStatus();
+        statusHandler.removeCallbacks(statusRefreshTask);
+        statusHandler.post(statusRefreshTask);
         // Overlay permission is granted in Settings; Android returns here without restarting this Activity.
         if(pendingShowSubtitle && android.provider.Settings.canDrawOverlays(this)){
             pendingShowSubtitle=false;
             showFloatingSubtitleNow();
         }
     }
+    @Override protected void onPause(){
+        statusHandler.removeCallbacks(statusRefreshTask);
+        super.onPause();
+    }
+
     private void updateModuleStatus(){
         if(versionStatus==null || moduleStatus==null)return;
         try{
