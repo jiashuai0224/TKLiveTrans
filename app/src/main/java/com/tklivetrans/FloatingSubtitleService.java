@@ -47,8 +47,8 @@ public final class FloatingSubtitleService extends Service {
                 SharedPreferences sp = getSharedPreferences("transcript", MODE_PRIVATE);
                 String orig = sp.getString("last_text", "");
                 String trans = sp.getString("last_translation", "");
-                if (!orig.isEmpty()) originalView.setText(orig);
-                if (!trans.isEmpty()) translatedView.setText(trans);
+                originalView.setText(orig);
+                translatedView.setText(trans);
                 handler.postDelayed(this, 120);
             }
         }
