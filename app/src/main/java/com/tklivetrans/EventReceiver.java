@@ -24,6 +24,8 @@ public final class EventReceiver extends BroadcastReceiver {
                     .apply();
         }
 
+        String method = intent.getStringExtra("method");
+        boolean forceNewRoom = "startRoom".equals(method);
         boolean active;
         if ("LIVE_FRAGMENT_VISIBLE".equals(type)) {
             active = true;
@@ -35,7 +37,7 @@ public final class EventReceiver extends BroadcastReceiver {
 
         // Several lifecycle callbacks may describe the same transition. Ignore duplicates.
         boolean previous = status.getBoolean("room_active", false);
-        if (previous == active) return;
+        if (previous == active && !forceNewRoom) return;
         status.edit().putBoolean("room_active", active).apply();
 
         Intent room = new Intent(context, AudioCaptureService.class)
