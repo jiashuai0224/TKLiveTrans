@@ -74,6 +74,7 @@ public final class AudioCaptureService extends Service {
 
     private synchronized void startCapture(int code, Intent data) {
         stopCapture("重启采集");
+        roomActive = true;
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             status("系统版本过低", "内录需要 Android 10 及以上", 0);
             return;
@@ -143,7 +144,6 @@ public final class AudioCaptureService extends Service {
         activeApiKey = apiKey;
         activeModelId = modelId;
         activeTargetLang = targetLang;
-        roomActive = true;
         startGeminiClient();
 
         int minBuf = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
