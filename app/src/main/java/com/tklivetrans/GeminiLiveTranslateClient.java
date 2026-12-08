@@ -198,7 +198,7 @@ public final class GeminiLiveTranslateClient {
             JSONObject root = new JSONObject(jsonText);
             if (root.has("setupComplete")) {
                 isSetupComplete.set(true);
-                listener.onStatusChanged("Gemini Live 实时听写已就绪，正在边说边识别");
+                listener.onStatusChanged("Gemini Live 实时听写已就绪，正在按语义分段翻译");
                 return;
             }
             if (root.has("goAway")) {
@@ -208,41 +208,32 @@ public final class GeminiLiveTranslateClient {
             JSONObject serverContent = root.optJSONObject("serverContent");
             if (serverContent == null) return;
 
-            boolean changed = false;
-            boolean finalizedChunk = false;
             JSONObject interimTrans = serverContent.optJSONObject("interimInputTranscription");
             if (interimTrans != null) {
                 String interim = interimTrans.optString("text", "");
-                if (!interim.isEmpty()) {
-                    // Interim transcription is a rolling hypothesis: replace, never append.
-                    interimOriginal = interim;
-                    changed = true;
-                }
+                if (!interim.isEmpty()) interimOriginal = interim;
             }
 
             JSONObject inputTrans = serverContent.optJSONObject("inputTranscription");
             if (inputTrans != null) {
                 String chunk = inputTrans.optString("text", "");
-                if (!chunk.isEmpty()) {
-                    currentOriginal += chunk;
+                if (!chunk.trim().isEmpty()) {
+                    currentOriginal = (currentOriginal + " " + chunk).trim();
                     interimOriginal = "";
-                    changed = true;
-                    finalizedChunk = true;
+                    enqueueCompletedSegments(false);
                 }
             }
 
             boolean turnComplete = serverContent.optBoolean("turnComplete", false);
-            String snapshot = (currentOriginal + interimOriginal).trim();
-            if (!snapshot.isEmpty()) {
-                // Publish the recognized words immediately; do not wait for the network translator.
-                if (changed) {
-                    listener.onSubtitleUpdated(snapshot, "", false);
-                }
-                if (finalizedChunk || turnComplete) {
-                    // Wait briefly for out-of-order transcription updates, then commit the utterance.
-                    scheduleTranslation(snapshot, true, 900L);
-                } else if (changed) {
-                    scheduleTranslation(snapshot, false, 400L);
+            if (turnComplete) enqueueCompletedSegments(true);
+
+            String live = (currentOriginal + " " + interimOriginal).trim();
+            if (!live.isEmpty()) {
+                listener.onSubtitleUpdated(live, "", false);
+                // Translate a short rolling preview while the speaker is still talking.
+                // Finalized semantic segments are queued separately and never cancel one another.
+                if (!turnComplete && live.length() >= 28 && endsAtNaturalPause(interimOriginal)) {
+                    scheduleInterimTranslation(live);
                 }
             }
         } catch (Exception e) {
@@ -250,32 +241,82 @@ public final class GeminiLiveTranslateClient {
         }
     }
 
-    private synchronized void scheduleTranslation(String source, boolean isFinal, long delayMs) {
+    private boolean endsAtNaturalPause(String text) {
+        if (text == null || text.isEmpty()) return false;
+        char c = text.charAt(text.length() - 1);
+        return "，。！？；,.!?;:：".indexOf(c) >= 0;
+    }
+
+    private void enqueueCompletedSegments(boolean flushRemainder) {
+        String buffer = currentOriginal.trim();
+        if (buffer.isEmpty() && flushRemainder) {
+            buffer = interimOriginal.trim();
+            interimOriginal = "";
+        }
+        while (!buffer.isEmpty()) {
+            int cut = findSegmentBoundary(buffer, flushRemainder);
+            if (cut <= 0) break;
+            String segment = buffer.substring(0, cut).trim();
+            if (!segment.isEmpty()) enqueueTranslation(segment);
+            buffer = buffer.substring(cut).trim();
+            flushRemainder = flushRemainder;
+        }
+        currentOriginal = buffer;
+        if (flushRemainder && !currentOriginal.isEmpty()) {
+            enqueueTranslation(currentOriginal);
+            currentOriginal = "";
+        }
+    }
+
+    private int findSegmentBoundary(String text, boolean flushRemainder) {
+        int punctuation = -1;
+        for (int i = 0; i < text.length(); i++) {
+            if ("。！？!?；;，,.".indexOf(text.charAt(i)) >= 0) {
+                punctuation = i + 1;
+                break;
+            }
+        }
+        if (punctuation > 0) return punctuation;
+        if (text.length() >= 64) {
+            int split = Math.min(72, text.length());
+            int space = text.lastIndexOf(' ', split);
+            if (space >= 32) return space;
+            return split;
+        }
+        return flushRemainder ? text.length() : -1;
+    }
+
+    private synchronized void enqueueTranslation(String source) {
+        if (source == null || source.trim().isEmpty() || !isRunning.get()) return;
+        final String segment = source.trim();
+        translationExecutor.execute(() -> {
+            try {
+                String translated = TranslationClient.translate(context, segment);
+                if (isRunning.get() && !translated.isEmpty()) {
+                    listener.onSubtitleUpdated(segment, translated, true);
+                } else if (isRunning.get()) {
+                    listener.onSubtitleUpdated(segment, "", true);
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "Segment translation failed: " + e.getMessage());
+                if (isRunning.get()) listener.onError("分段翻译失败: " + e.getMessage());
+            }
+        });
+    }
+
+    private synchronized void scheduleInterimTranslation(String source) {
         if (source == null || source.trim().isEmpty() || !isRunning.get()) return;
         if (pendingTranslation != null) pendingTranslation.cancel(false);
-        final long revision = translationRevision.incrementAndGet();
         final String snapshot = source.trim();
         pendingTranslation = translationExecutor.schedule(() -> {
             try {
                 String translated = TranslationClient.translate(context, snapshot);
-                if (isRunning.get() && translationRevision.get() == revision && !translated.isEmpty()) {
-                    listener.onSubtitleUpdated(snapshot, translated, isFinal);
-                    if (isFinal) {
-                        synchronized (GeminiLiveTranslateClient.this) {
-                            if ((currentOriginal + interimOriginal).trim().equals(snapshot)) {
-                                currentOriginal = "";
-                                interimOriginal = "";
-                            }
-                        }
-                    }
+                if (isRunning.get() && !translated.isEmpty()) {
+                    listener.onSubtitleUpdated(snapshot, translated, false);
                 }
             } catch (Exception e) {
-                Log.w(TAG, "Incremental translation failed: " + e.getMessage());
-                if (isRunning.get() && translationRevision.get() == revision) {
-                    listener.onSubtitleUpdated(snapshot, "", isFinal);
-                    listener.onError("临时翻译失败: " + e.getMessage());
-                }
+                Log.w(TAG, "Interim translation failed: " + e.getMessage());
             }
-        }, delayMs, TimeUnit.MILLISECONDS);
+        }, 700L, TimeUnit.MILLISECONDS);
     }
 }
