@@ -137,9 +137,9 @@ public final class FloatingSubtitleService extends Service {
 
         container = new LinearLayout(this);
         container.setOrientation(LinearLayout.VERTICAL);
-        minWindowWidth = dp(220);
+        minWindowWidth = dp(160);
         maxWindowWidth = Math.max(minWindowWidth, getResources().getDisplayMetrics().widthPixels - dp(24));
-        minTranscriptHeight = dp(100);
+        minTranscriptHeight = dp(80);
         container.setMinimumWidth(minWindowWidth);
         container.setPadding(dp(12), dp(8), dp(8), dp(5));
         container.setOnTouchListener(this::panelTouch);
@@ -151,7 +151,7 @@ public final class FloatingSubtitleService extends Service {
         int savedWidth = windowPrefs.getInt("width", dp(340));
         maxTranscriptHeight = windowPrefs.getInt("max_height", initialTranscriptHeight());
         maxTranscriptHeight = Math.max(minTranscriptHeight,
-                Math.min(maxTranscriptHeight, Math.round(getResources().getDisplayMetrics().heightPixels * 0.72f)));
+                Math.min(maxTranscriptHeight, Math.round(getResources().getDisplayMetrics().heightPixels * 0.82f)));
 
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
@@ -216,7 +216,10 @@ public final class FloatingSubtitleService extends Service {
         footer.addView(latestView, latestLp);
         resizeHandle = new ResizeHandle();
         // Large invisible hit target at the bottom-right corner.
-        LinearLayout.LayoutParams resizeLp = new LinearLayout.LayoutParams(dp(56), dp(48));
+        LinearLayout.LayoutParams resizeLp = new LinearLayout.LayoutParams(dp(72), dp(64));
+        resizeHandle.setMinimumWidth(dp(72));
+        resizeHandle.setMinimumHeight(dp(64));
+        resizeHandle.setClickable(true);
         footer.addView(resizeHandle, resizeLp);
         container.addView(footer, new LinearLayout.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT));
@@ -304,9 +307,10 @@ public final class FloatingSubtitleService extends Service {
     }
 
     private boolean resizeTouch(View v, MotionEvent e) {
-        if (params == null || wm == null || container == null) return false;
+        if (params == null || wm == null || container == null || resizeHandle == null) return false;
         switch (e.getAction()) {
             case MotionEvent.ACTION_DOWN:
+                resizeHandle.getParent().requestDisallowInterceptTouchEvent(true);
                 revealBackground();
                 downX = e.getRawX();
                 downY = e.getRawY();
@@ -440,15 +444,15 @@ public final class FloatingSubtitleService extends Service {
         if (original == null || original.isEmpty()) return;
         LinearLayout pair = new LinearLayout(this);
         pair.setOrientation(LinearLayout.VERTICAL);
-        pair.setPadding(dp(2), dp(5), dp(5), dp(7));
+        pair.setPadding(dp(1), dp(1), dp(2), dp(2));
 
         TextView originalText = new TextView(this);
         originalText.setText(original);
         originalText.setTextColor(Color.WHITE);
         originalText.setTextSize(15);
         originalText.setGravity(Gravity.START);
-        originalText.setIncludeFontPadding(true);
-        originalText.setLineSpacing(dp(1), 1.05f);
+        originalText.setIncludeFontPadding(false);
+        originalText.setLineSpacing(0, 1.0f);
         originalText.setShadowLayer(dp(2), 0f, dp(1), 0x99000000);
         originalText.setOnTouchListener(this::panelTouch);
         pair.addView(originalText, new LinearLayout.LayoutParams(
@@ -461,13 +465,13 @@ public final class FloatingSubtitleService extends Service {
             translatedText.setTextSize(18);
             translatedText.setTypeface(Typeface.DEFAULT_BOLD);
             translatedText.setGravity(Gravity.START);
-            translatedText.setIncludeFontPadding(true);
-            translatedText.setLineSpacing(dp(1), 1.05f);
+            translatedText.setIncludeFontPadding(false);
+            translatedText.setLineSpacing(0, 1.0f);
             translatedText.setShadowLayer(dp(2), 0f, dp(1), 0x99000000);
             translatedText.setOnTouchListener(this::panelTouch);
             LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
                     WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT);
-            tlp.topMargin = dp(2);
+            tlp.topMargin = 0;
             pair.addView(translatedText, tlp);
         }
 
@@ -475,13 +479,6 @@ public final class FloatingSubtitleService extends Service {
                 WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT));
         applyStyleToPair(pair);
 
-        View divider = new View(this);
-        divider.setBackgroundColor(0x335E718D);
-        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
-                WindowManager.LayoutParams.MATCH_PARENT, dp(1));
-        dlp.leftMargin = dp(2);
-        dlp.rightMargin = dp(5);
-        transcriptContent.addView(divider, dlp);
     }
 
     private void removePanel() {
