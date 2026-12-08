@@ -92,16 +92,7 @@ public final class AudioCaptureService extends Service {
         startForeground(NOTIF_ID, notification("正在启动 Gemini Live 实时同传..."),
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
 
-        getSharedPreferences("transcript", MODE_PRIVATE).edit()
-                .putString("text", "")
-                .putString("last_text", "")
-                .putString("translated", "")
-                .putString("last_translation", "")
-                .putString("history_json", "[]")
-                .putString("live_original", "")
-                .putString("live_translation", "")
-                .putLong("revision", 0L)
-                .apply();
+        clearTranscript();
 
         MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
         if (mpm == null) {
@@ -258,8 +249,9 @@ public final class AudioCaptureService extends Service {
         }
     }
 
-    private void clearTranscript() {
-        getSharedPreferences("transcript", MODE_PRIVATE).edit()
+    private synchronized void clearTranscript() {
+        SharedPreferences prefs = getSharedPreferences("transcript", MODE_PRIVATE);
+        prefs.edit()
                 .putString("text", "")
                 .putString("last_text", "")
                 .putString("translated", "")
@@ -267,7 +259,8 @@ public final class AudioCaptureService extends Service {
                 .putString("history_json", "[]")
                 .putString("live_original", "")
                 .putString("live_translation", "")
-                .putLong("revision", 0L)
+                // Keep the revision monotonic so the floating window always detects a clear.
+                .putLong("revision", prefs.getLong("revision", 0L) + 1L)
                 .apply();
     }
 

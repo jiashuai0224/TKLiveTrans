@@ -40,6 +40,12 @@ public final class EventReceiver extends BroadcastReceiver {
         if (previous == active && !forceNewRoom) return;
         status.edit().putBoolean("room_active", active).apply();
 
+        // Clear the visible transcript immediately on every new room entry, even if
+        // the audio service is temporarily unable to receive the lifecycle event.
+        if (active && (forceNewRoom || !previous)) {
+            clearTranscript(context);
+        }
+
         Intent room = new Intent(context, AudioCaptureService.class)
                 .setAction(AudioCaptureService.ACTION_ROOM_CHANGED)
                 .putExtra(AudioCaptureService.EXTRA_ROOM_ACTIVE, active);
@@ -49,5 +55,19 @@ public final class EventReceiver extends BroadcastReceiver {
         } catch (IllegalStateException ignored) {
             // Do not start a background service just because TikTok emitted a lifecycle event.
         }
+    }
+
+    private void clearTranscript(Context context) {
+        SharedPreferences transcript = context.getSharedPreferences("transcript", Context.MODE_PRIVATE);
+        transcript.edit()
+                .putString("text", "")
+                .putString("last_text", "")
+                .putString("translated", "")
+                .putString("last_translation", "")
+                .putString("history_json", "[]")
+                .putString("live_original", "")
+                .putString("live_translation", "")
+                .putLong("revision", transcript.getLong("revision", 0L) + 1L)
+                .apply();
     }
 }

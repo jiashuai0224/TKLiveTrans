@@ -11,8 +11,8 @@ android {
         applicationId 'com.tklivetrans'
         minSdk 26
         targetSdk 32
-        versionCode 12
-        versionName '0.6.0-scrollable-subtitles'
+        versionCode 13
+        versionName '0.7.0-adaptive-resizable-window'
     }
 
     signingConfigs {

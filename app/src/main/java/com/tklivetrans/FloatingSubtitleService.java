@@ -44,6 +44,17 @@ public final class FloatingSubtitleService extends Service {
     private SubtitleScrollbar scrollbar;
     private TextView liveView;
     private TextView latestView;
+    private ResizeHandle resizeHandle;
+    private GradientDrawable panelBackground;
+    private boolean hasRecognized;
+    private boolean touchRevealed;
+    private int minWindowWidth;
+    private int maxWindowWidth;
+    private int minTranscriptHeight;
+    private final Runnable hideBackgroundTask = () -> {
+        touchRevealed = false;
+        applyPanelBackground();
+    };
     private final Handler handler = new Handler(Looper.getMainLooper());
 
     private float downX, downY;
@@ -121,14 +132,21 @@ public final class FloatingSubtitleService extends Service {
 
         container = new LinearLayout(this);
         container.setOrientation(LinearLayout.VERTICAL);
-        container.setMinimumWidth(dp(250));
-        container.setPadding(dp(12), dp(8), dp(8), dp(8));
+        minWindowWidth = dp(220);
+        maxWindowWidth = Math.max(minWindowWidth, getResources().getDisplayMetrics().widthPixels - dp(24));
+        minTranscriptHeight = dp(100);
+        container.setMinimumWidth(minWindowWidth);
+        container.setPadding(dp(12), dp(8), dp(8), dp(5));
+        container.setOnTouchListener(this::panelTouch);
+        hasRecognized = false;
+        touchRevealed = false;
+        applyPanelBackground();
 
-        GradientDrawable panelBg = new GradientDrawable();
-        panelBg.setColor(0xE6101726);
-        panelBg.setCornerRadius(dp(14));
-        panelBg.setStroke(dp(1), 0x44FFFFFF);
-        container.setBackground(panelBg);
+        SharedPreferences windowPrefs = getSharedPreferences("floating_window", MODE_PRIVATE);
+        int savedWidth = windowPrefs.getInt("width", dp(340));
+        maxTranscriptHeight = windowPrefs.getInt("max_height", initialTranscriptHeight());
+        maxTranscriptHeight = Math.max(minTranscriptHeight,
+                Math.min(maxTranscriptHeight, Math.round(getResources().getDisplayMetrics().heightPixels * 0.72f)));
 
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
@@ -153,7 +171,7 @@ public final class FloatingSubtitleService extends Service {
         scrollView.setFillViewport(false);
         scrollView.setVerticalScrollBarEnabled(false);
         scrollView.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
-        scrollView.setMaxHeight(maxTranscriptHeight());
+        scrollView.setMaxHeight(maxTranscriptHeight);
         transcriptContent = new LinearLayout(this);
         transcriptContent.setOrientation(LinearLayout.VERTICAL);
         transcriptContent.setPadding(dp(2), dp(2), dp(5), dp(4));
@@ -182,9 +200,21 @@ public final class FloatingSubtitleService extends Service {
             followLatest = true;
             scrollView.post(() -> scrollView.fullScroll(View.FOCUS_DOWN));
         });
-        container.addView(latestView, new LinearLayout.LayoutParams(
+        latestView.setOnTouchListener(this::panelTouch);
+
+        LinearLayout footer = new LinearLayout(this);
+        footer.setOrientation(LinearLayout.HORIZONTAL);
+        footer.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams latestLp = new LinearLayout.LayoutParams(
+                0, WindowManager.LayoutParams.WRAP_CONTENT, 1f);
+        footer.addView(latestView, latestLp);
+        resizeHandle = new ResizeHandle();
+        LinearLayout.LayoutParams resizeLp = new LinearLayout.LayoutParams(dp(34), dp(28));
+        footer.addView(resizeHandle, resizeLp);
+        container.addView(footer, new LinearLayout.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT));
 
+        scrollView.setOnTouchListener(this::panelTouch);
         scrollView.setOnScrollChangeListener((View v, int sx, int sy, int oldSx, int oldSy) -> {
             int range = Math.max(0, scrollView.getChildAt(0).getHeight() - scrollView.getHeight());
             boolean atBottom = range <= 0 || sy >= range - dp(3);
@@ -205,7 +235,7 @@ public final class FloatingSubtitleService extends Service {
                 : WindowManager.LayoutParams.TYPE_PHONE;
 
         params = new WindowManager.LayoutParams(
-                dp(340),
+                Math.max(minWindowWidth, Math.min(savedWidth, maxWindowWidth)),
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 type,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
@@ -219,15 +249,89 @@ public final class FloatingSubtitleService extends Service {
         handler.post(updater);
     }
 
-    private int maxTranscriptHeight() {
+    private int initialTranscriptHeight() {
         int screenHeight = getResources().getDisplayMetrics().heightPixels;
         return Math.min(dp(320), Math.round(screenHeight * 0.38f));
+    }
+
+    private boolean panelTouch(View v, MotionEvent e) {
+        if (e.getAction() == MotionEvent.ACTION_DOWN) revealBackground();
+        else if (e.getAction() == MotionEvent.ACTION_UP || e.getAction() == MotionEvent.ACTION_CANCEL) releaseBackground();
+        return false;
+    }
+
+    private void revealBackground() {
+        handler.removeCallbacks(hideBackgroundTask);
+        touchRevealed = true;
+        applyPanelBackground();
+    }
+
+    private void releaseBackground() {
+        handler.removeCallbacks(hideBackgroundTask);
+        if (hasRecognized) handler.postDelayed(hideBackgroundTask, 1600L);
+    }
+
+    private void applyPanelBackground() {
+        if (container == null) return;
+        int fill;
+        int stroke;
+        if (!hasRecognized) {
+            fill = 0xE6E8EEF5;
+            stroke = 0xFFB8C5D6;
+        } else if (touchRevealed) {
+            fill = 0xE6101726;
+            stroke = 0x887F91A8;
+        } else {
+            fill = 0x08000000;
+            stroke = 0x00FFFFFF;
+        }
+        panelBackground = new GradientDrawable();
+        panelBackground.setColor(fill);
+        panelBackground.setCornerRadius(dp(14));
+        panelBackground.setStroke(dp(1), stroke);
+        container.setBackground(panelBackground);
+        if (liveView != null) liveView.setTextColor(!hasRecognized ? 0xFF087F76 : Color.rgb(98, 217, 197));
+    }
+
+    private boolean resizeTouch(View v, MotionEvent e) {
+        if (params == null || wm == null || container == null) return false;
+        switch (e.getAction()) {
+            case MotionEvent.ACTION_DOWN:
+                revealBackground();
+                downX = e.getRawX();
+                downY = e.getRawY();
+                startX = params.width;
+                startY = maxTranscriptHeight;
+                return true;
+            case MotionEvent.ACTION_MOVE:
+                int newWidth = Math.max(minWindowWidth,
+                        Math.min(maxWindowWidth, startX + Math.round(e.getRawX() - downX)));
+                int screenMaxHeight = Math.round(getResources().getDisplayMetrics().heightPixels * 0.72f);
+                maxTranscriptHeight = Math.max(minTranscriptHeight,
+                        Math.min(screenMaxHeight, startY + Math.round(e.getRawY() - downY)));
+                params.width = newWidth;
+                scrollView.setMaxHeight(maxTranscriptHeight);
+                scrollView.requestLayout();
+                container.requestLayout();
+                try { wm.updateViewLayout(container, params); } catch (Exception ignored) {}
+                return true;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                getSharedPreferences("floating_window", MODE_PRIVATE).edit()
+                        .putInt("width", params.width)
+                        .putInt("max_height", maxTranscriptHeight).apply();
+                releaseBackground();
+                return true;
+            default:
+                return true;
+        }
     }
 
     private boolean dragTouch(View v, MotionEvent e) {
         if (params == null || wm == null || container == null) return false;
         switch (e.getAction()) {
             case MotionEvent.ACTION_DOWN:
+                revealBackground();
                 downX = e.getRawX();
                 downY = e.getRawY();
                 startX = params.x;
@@ -240,6 +344,7 @@ public final class FloatingSubtitleService extends Service {
                 return true;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
+                releaseBackground();
                 return true;
             default:
                 return true;
@@ -293,6 +398,12 @@ public final class FloatingSubtitleService extends Service {
 
         String liveOriginal = sp.getString("live_original", "");
         String liveTranslation = sp.getString("live_translation", "");
+        if (!liveOriginal.isEmpty() || !liveTranslation.isEmpty() || history.length() > 0) {
+            if (!hasRecognized) {
+                hasRecognized = true;
+                applyPanelBackground();
+            }
+        }
         if (!liveOriginal.isEmpty() || !liveTranslation.isEmpty()) {
             addTranscriptPair(liveOriginal, liveTranslation);
         }
@@ -322,6 +433,8 @@ public final class FloatingSubtitleService extends Service {
         originalText.setGravity(Gravity.START);
         originalText.setIncludeFontPadding(true);
         originalText.setLineSpacing(dp(1), 1.05f);
+        originalText.setShadowLayer(dp(2), 0f, dp(1), 0x99000000);
+        originalText.setOnTouchListener(this::panelTouch);
         pair.addView(originalText, new LinearLayout.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT));
 
@@ -334,6 +447,8 @@ public final class FloatingSubtitleService extends Service {
             translatedText.setGravity(Gravity.START);
             translatedText.setIncludeFontPadding(true);
             translatedText.setLineSpacing(dp(1), 1.05f);
+            translatedText.setShadowLayer(dp(2), 0f, dp(1), 0x99000000);
+            translatedText.setOnTouchListener(this::panelTouch);
             LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
                     WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT);
             tlp.topMargin = dp(2);
@@ -362,6 +477,8 @@ public final class FloatingSubtitleService extends Service {
             scrollbar = null;
             liveView = null;
             latestView = null;
+            resizeHandle = null;
+            panelBackground = null;
         }
     }
 
@@ -374,6 +491,30 @@ public final class FloatingSubtitleService extends Service {
     @Override
     public IBinder onBind(Intent i) {
         return null;
+    }
+
+    private final class ResizeHandle extends View {
+        private final Paint gripPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        ResizeHandle() {
+            super(FloatingSubtitleService.this);
+            gripPaint.setColor(0xCC62D9C5);
+            gripPaint.setStrokeWidth(dp(2));
+            gripPaint.setStrokeCap(Paint.Cap.ROUND);
+            setContentDescription("拖动调整字幕窗口大小");
+            setOnTouchListener(FloatingSubtitleService.this::resizeTouch);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float right = getWidth() - dp(5);
+            float bottom = getHeight() - dp(4);
+            for (int i = 0; i < 3; i++) {
+                float offset = dp(5 + i * 5);
+                canvas.drawLine(right - offset, bottom, right, bottom - offset, gripPaint);
+            }
+        }
     }
 
     private final class BoundedScrollView extends ScrollView {
@@ -450,6 +591,7 @@ public final class FloatingSubtitleService extends Service {
             switch (event.getAction()) {
                 case MotionEvent.ACTION_DOWN:
                     dragging = true;
+                    revealBackground();
                     scrollToTouch(event.getY());
                     return true;
                 case MotionEvent.ACTION_MOVE:
@@ -458,6 +600,7 @@ public final class FloatingSubtitleService extends Service {
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
                     dragging = false;
+                    releaseBackground();
                     performClick();
                     return true;
                 default:

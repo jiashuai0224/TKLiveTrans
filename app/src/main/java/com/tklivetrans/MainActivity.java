@@ -24,7 +24,6 @@ import android.view.ViewOutlineProvider;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
-import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -50,7 +49,6 @@ public final class MainActivity extends Activity {
 
     private EditText geminiKeyInput;
     private Spinner liveModelSpinner;
-    private CheckBox showOriginalSetting;
     private Spinner translatedColorSetting;
     private Spinner originalColorSetting;
     private SeekBar translatedSizeSetting;
@@ -60,7 +58,6 @@ public final class MainActivity extends Activity {
     private TextView audioStatus;
     private TextView operationStatus;
     private TextView transcriptView;
-    private TextView moduleStatus;
 
     private final Handler statusHandler = new Handler(Looper.getMainLooper());
     private final Runnable statusRefreshTask = new Runnable() {
@@ -143,13 +140,6 @@ public final class MainActivity extends Activity {
         styleCard.addView(previewBox, match());
 
         space(styleCard, 12);
-        showOriginalSetting = new CheckBox(this);
-        showOriginalSetting.setText("同时显示主播原文");
-        showOriginalSetting.setTextColor(0xFFE2E8F0);
-        showOriginalSetting.setOnCheckedChangeListener((b, c) -> updatePreview());
-        styleCard.addView(showOriginalSetting);
-
-        space(styleCard, 8);
         addLabel(styleCard, "中文字幕颜色");
         translatedColorSetting = colorSpinner();
         styleCard.addView(translatedColorSetting, match());
@@ -200,14 +190,6 @@ public final class MainActivity extends Activity {
         statusCard.addView(operationStatus);
         space(statusCard, 6);
         statusCard.addView(transcriptView);
-
-        // 05 版本与模块状态
-        LinearLayout moduleCard = card(root);
-        section(moduleCard, "05", "版本与模块");
-        moduleCard.addView(label("当前版本：v0.4.0-gemini-live", 13, 0xFF94A3B8, false));
-        space(moduleCard, 4);
-        moduleStatus = label("模块状态：检测中...", 13, 0xFF94A3B8, false);
-        moduleCard.addView(moduleStatus);
 
         setContentView(scroll);
         loadGeminiConfig();
@@ -298,7 +280,6 @@ public final class MainActivity extends Activity {
 
     private void loadSubtitleSettings() {
         SharedPreferences sp = getSharedPreferences("subtitle_settings", MODE_PRIVATE);
-        showOriginalSetting.setChecked(sp.getBoolean("show_original", false));
         translatedColorSetting.setSelection(colorIndex(sp.getInt("translated_color", Color.WHITE)));
         originalColorSetting.setSelection(colorIndex(sp.getInt("original_color", Color.WHITE)));
         translatedSizeSetting.setProgress(Math.max(0, sp.getInt("translated_size", 20) - 12));
@@ -307,7 +288,6 @@ public final class MainActivity extends Activity {
 
     private void saveSubtitleSettings() {
         getSharedPreferences("subtitle_settings", MODE_PRIVATE).edit()
-                .putBoolean("show_original", showOriginalSetting.isChecked())
                 .putInt("translated_color", COLOR_VALUES[translatedColorSetting.getSelectedItemPosition()])
                 .putInt("original_color", COLOR_VALUES[originalColorSetting.getSelectedItemPosition()])
                 .putInt("translated_size", translatedSizeSetting.getProgress() + 12)
@@ -319,7 +299,7 @@ public final class MainActivity extends Activity {
 
     private void updatePreview() {
         if (previewOrig == null || previewTrans == null) return;
-        previewOrig.setVisibility(showOriginalSetting.isChecked() ? View.VISIBLE : View.GONE);
+        previewOrig.setVisibility(View.VISIBLE);
         previewOrig.setTextColor(COLOR_VALUES[originalColorSetting.getSelectedItemPosition()]);
         previewOrig.setTextSize(originalSizeSetting.getProgress() + 12);
         previewTrans.setTextColor(COLOR_VALUES[translatedColorSetting.getSelectedItemPosition()]);
@@ -401,9 +381,6 @@ public final class MainActivity extends Activity {
         String orig = tr.getString("last_text", "");
         transcriptView.setText("最新字幕：" + (trans.isEmpty() ? (orig.isEmpty() ? "暂无" : orig) : trans));
 
-        SharedPreferences mod = getSharedPreferences("status", MODE_PRIVATE);
-        long loadedAt = mod.getLong("module_loaded_time", 0);
-        moduleStatus.setText(loadedAt > 0 ? "LSPosed 模块：已激活" : "LSPosed 模块：未检测到（普通模式也可直接内录）");
     }
 
     private int colorIndex(int color) {
