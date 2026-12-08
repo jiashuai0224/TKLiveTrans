@@ -42,6 +42,7 @@ public final class GeminiLiveTranslateClient {
 
     private final StringBuilder currentOriginal = new StringBuilder();
     private final StringBuilder currentTranslated = new StringBuilder();
+    private String interimOriginal = "";
 
     public GeminiLiveTranslateClient(String apiKey, String modelName, String targetLangCode, SubtitleListener listener) {
         this.apiKey = apiKey;
@@ -190,7 +191,7 @@ public final class GeminiLiveTranslateClient {
         }
     }
 
-    private void handleServerMessage(String jsonText) {
+    private synchronized void handleServerMessage(String jsonText) {
         try {
             JSONObject root = new JSONObject(jsonText);
             if (root.has("setupComplete")) {
@@ -206,14 +207,29 @@ public final class GeminiLiveTranslateClient {
             if (serverContent == null) return;
 
             boolean updated = false;
+
+            // Interim transcription is a rolling hypothesis for the speech currently in progress.
+            // It must replace the previous interim text, not be appended as another delta.
+            JSONObject interimTrans = serverContent.optJSONObject("interimInputTranscription");
+            if (interimTrans != null) {
+                String interim = interimTrans.optString("text", "");
+                if (!interim.isEmpty()) {
+                    interimOriginal = interim;
+                    updated = true;
+                }
+            }
+
+            // Final input transcription is emitted in chunks; append it to the completed utterance.
             JSONObject inputTrans = serverContent.optJSONObject("inputTranscription");
             if (inputTrans != null) {
                 String chunk = inputTrans.optString("text", "");
                 if (!chunk.isEmpty()) {
                     currentOriginal.append(chunk);
+                    interimOriginal = "";
                     updated = true;
                 }
             }
+
             JSONObject outputTrans = serverContent.optJSONObject("outputTranscription");
             if (outputTrans != null) {
                 String chunk = outputTrans.optString("text", "");
@@ -222,17 +238,22 @@ public final class GeminiLiveTranslateClient {
                     updated = true;
                 }
             }
+
             boolean turnComplete = serverContent.optBoolean("turnComplete", false);
+            String orig = (currentOriginal.toString() + interimOriginal).trim();
+            String trans = currentTranslated.toString().trim();
+
+            // Publish every interim/final update immediately. Keep the last complete text visible
+            // after turnComplete; the next utterance starts with fresh builders.
             if (updated || turnComplete) {
-                String orig = currentOriginal.toString().trim();
-                String trans = currentTranslated.toString().trim();
-                if (!trans.isEmpty() || !orig.isEmpty()) {
+                if (!orig.isEmpty() || !trans.isEmpty()) {
                     listener.onSubtitleUpdated(orig, trans, turnComplete);
                 }
-                if (turnComplete) {
-                    currentOriginal.setLength(0);
-                    currentTranslated.setLength(0);
-                }
+            }
+            if (turnComplete) {
+                currentOriginal.setLength(0);
+                currentTranslated.setLength(0);
+                interimOriginal = "";
             }
         } catch (Exception e) {
             Log.e(TAG, "Error parsing server message", e);
