@@ -40,6 +40,8 @@ public final class MainActivity extends Activity {
     private static final int[] COLOR_VALUES = {
             0xFFFFFFFF, 0xFFFFE066, 0xFF25F4EE, 0xFF4ADE80, 0xFFFB923C, 0xFFF472B6, 0xFFFE2C55
     };
+    private static final String[] FONT_NAMES = {"系统默认", "无衬线", "衬线", "等宽"};
+    private static final String[] FONT_FAMILIES = {"default", "sans-serif", "serif", "monospace"};
     private static final String[] LIVE_MODEL_LABELS = {
             "gemini-3.5-transcribe-live（低延迟实时识别 + 增量翻译）"
     };
@@ -51,6 +53,8 @@ public final class MainActivity extends Activity {
     private Spinner liveModelSpinner;
     private Spinner translatedColorSetting;
     private Spinner originalColorSetting;
+    private Spinner translatedFontSetting;
+    private Spinner originalFontSetting;
     private SeekBar translatedSizeSetting;
     private SeekBar originalSizeSetting;
     private TextView previewOrig;
@@ -148,6 +152,16 @@ public final class MainActivity extends Activity {
         addLabel(styleCard, "主播原文颜色");
         originalColorSetting = colorSpinner();
         styleCard.addView(originalColorSetting, match());
+
+        space(styleCard, 8);
+        addLabel(styleCard, "中文字幕字体");
+        translatedFontSetting = fontSpinner();
+        styleCard.addView(translatedFontSetting, match());
+
+        space(styleCard, 8);
+        addLabel(styleCard, "主播原文字体");
+        originalFontSetting = fontSpinner();
+        styleCard.addView(originalFontSetting, match());
 
         space(styleCard, 8);
         addLabel(styleCard, "中文字幕字号");
@@ -282,6 +296,8 @@ public final class MainActivity extends Activity {
         SharedPreferences sp = getSharedPreferences("subtitle_settings", MODE_PRIVATE);
         translatedColorSetting.setSelection(colorIndex(sp.getInt("translated_color", Color.WHITE)));
         originalColorSetting.setSelection(colorIndex(sp.getInt("original_color", Color.WHITE)));
+        translatedFontSetting.setSelection(fontIndex(sp.getString("translated_font", "default")));
+        originalFontSetting.setSelection(fontIndex(sp.getString("original_font", "default")));
         translatedSizeSetting.setProgress(Math.max(0, sp.getInt("translated_size", 12) - 8));
         originalSizeSetting.setProgress(Math.max(0, sp.getInt("original_size", 10) - 8));
     }
@@ -290,7 +306,9 @@ public final class MainActivity extends Activity {
         getSharedPreferences("subtitle_settings", MODE_PRIVATE).edit()
                 .putInt("translated_color", COLOR_VALUES[translatedColorSetting.getSelectedItemPosition()])
                 .putInt("original_color", COLOR_VALUES[originalColorSetting.getSelectedItemPosition()])
-                 .putInt("translated_size", translatedSizeSetting.getProgress() + 8)
+                .putString("translated_font", FONT_FAMILIES[translatedFontSetting.getSelectedItemPosition()])
+                .putString("original_font", FONT_FAMILIES[originalFontSetting.getSelectedItemPosition()])
+                .putInt("translated_size", translatedSizeSetting.getProgress() + 8)
                  .putInt("original_size", originalSizeSetting.getProgress() + 8)
                 .apply();
         updatePreview();
@@ -305,8 +323,10 @@ public final class MainActivity extends Activity {
         previewOrig.setVisibility(View.VISIBLE);
         previewOrig.setTextColor(COLOR_VALUES[originalColorSetting.getSelectedItemPosition()]);
         previewOrig.setTextSize(originalSizeSetting.getProgress() + 8);
+        previewOrig.setTypeface(typefaceFor(originalFontSetting.getSelectedItemPosition()));
         previewTrans.setTextColor(COLOR_VALUES[translatedColorSetting.getSelectedItemPosition()]);
         previewTrans.setTextSize(translatedSizeSetting.getProgress() + 8);
+        previewTrans.setTypeface(typefaceFor(translatedFontSetting.getSelectedItemPosition()));
     }
 
     private void requestShowFloatingSubtitle() {
@@ -384,6 +404,29 @@ public final class MainActivity extends Activity {
         String orig = tr.getString("last_text", "");
         transcriptView.setText("最新字幕：" + (trans.isEmpty() ? (orig.isEmpty() ? "暂无" : orig) : trans));
 
+    }
+
+    private Spinner fontSpinner() {
+        Spinner s = new Spinner(this);
+        s.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, FONT_NAMES));
+        s.setBackground(round(0xFF1A2233, 0xFF2D3C56, 12));
+        s.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> p, View v, int pos, long id) { updatePreview(); }
+            @Override public void onNothingSelected(AdapterView<?> p) {}
+        });
+        return s;
+    }
+
+    private int fontIndex(String family) {
+        for (int i = 0; i < FONT_FAMILIES.length; i++) {
+            if (FONT_FAMILIES[i].equals(family)) return i;
+        }
+        return 0;
+    }
+
+    private Typeface typefaceFor(int index) {
+        String family = FONT_FAMILIES[Math.max(0, Math.min(index, FONT_FAMILIES.length - 1))];
+        return "default".equals(family) ? Typeface.DEFAULT : Typeface.create(family, Typeface.NORMAL);
     }
 
     private int colorIndex(int color) {
