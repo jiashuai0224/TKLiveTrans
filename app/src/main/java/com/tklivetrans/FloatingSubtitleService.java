@@ -31,6 +31,7 @@ import org.json.JSONObject;
 public final class FloatingSubtitleService extends Service {
     public static final String ACTION_SHOW = "com.tklivetrans.FLOAT_SHOW";
     public static final String ACTION_HIDE = "com.tklivetrans.FLOAT_HIDE";
+    public static final String ACTION_APPLY_STYLE = "com.tklivetrans.FLOAT_APPLY_STYLE";
 
     private static final String CHANNEL_ID = "tklivetrans_float";
     private static final int NOTIF_ID = 4301;
@@ -95,6 +96,10 @@ public final class FloatingSubtitleService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int id) {
+        if (intent != null && ACTION_APPLY_STYLE.equals(intent.getAction())) {
+            applyStyle();
+            return START_STICKY;
+        }
         if (intent != null && ACTION_HIDE.equals(intent.getAction())) {
             removePanel();
             recordState("hidden", "已隐藏悬浮字幕");
@@ -352,25 +357,30 @@ public final class FloatingSubtitleService extends Service {
     }
 
     private void applyStyle() {
+        if (container == null) return;
+        if (liveView != null) liveView.setTextColor(Color.rgb(98, 217, 197));
+        if (transcriptContent == null) return;
+        for (int i = 0; i < transcriptContent.getChildCount(); i++) {
+            View child = transcriptContent.getChildAt(i);
+            if (child instanceof LinearLayout) applyStyleToPair((LinearLayout) child);
+        }
+    }
+
+    private void applyStyleToPair(LinearLayout pair) {
         SharedPreferences sp = getSharedPreferences("subtitle_settings", MODE_PRIVATE);
         int origColor = sp.getInt("original_color", Color.WHITE);
-        int transColor = sp.getInt("translated_color", Color.rgb(98, 217, 197));
+        int transColor = sp.getInt("translated_color", Color.WHITE);
         int origSize = sp.getInt("original_size", 15);
-        int transSize = sp.getInt("translated_size", 18);
-        if (liveView != null) liveView.setTextColor(Color.rgb(98, 217, 197));
-        if (transcriptContent != null) {
-            for (int i = 0; i < transcriptContent.getChildCount(); i++) {
-                View child = transcriptContent.getChildAt(i);
-                if (child instanceof LinearLayout) {
-                    LinearLayout pair = (LinearLayout) child;
-                    if (pair.getChildCount() >= 2) {
-                        ((TextView) pair.getChildAt(0)).setTextColor(origColor);
-                        ((TextView) pair.getChildAt(0)).setTextSize(origSize);
-                        ((TextView) pair.getChildAt(1)).setTextColor(transColor);
-                        ((TextView) pair.getChildAt(1)).setTextSize(transSize);
-                    }
-                }
-            }
+        int transSize = sp.getInt("translated_size", 20);
+        if (pair.getChildCount() >= 1 && pair.getChildAt(0) instanceof TextView) {
+            TextView original = (TextView) pair.getChildAt(0);
+            original.setTextColor(origColor);
+            original.setTextSize(origSize);
+        }
+        if (pair.getChildCount() >= 2 && pair.getChildAt(1) instanceof TextView) {
+            TextView translated = (TextView) pair.getChildAt(1);
+            translated.setTextColor(transColor);
+            translated.setTextSize(transSize);
         }
     }
 
@@ -457,6 +467,7 @@ public final class FloatingSubtitleService extends Service {
 
         transcriptContent.addView(pair, new LinearLayout.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT));
+        applyStyleToPair(pair);
 
         View divider = new View(this);
         divider.setBackgroundColor(0x335E718D);
@@ -498,9 +509,6 @@ public final class FloatingSubtitleService extends Service {
 
         ResizeHandle() {
             super(FloatingSubtitleService.this);
-            gripPaint.setColor(0xCC62D9C5);
-            gripPaint.setStrokeWidth(dp(2));
-            gripPaint.setStrokeCap(Paint.Cap.ROUND);
             setContentDescription("拖动调整字幕窗口大小");
             setOnTouchListener(FloatingSubtitleService.this::resizeTouch);
         }
@@ -508,12 +516,7 @@ public final class FloatingSubtitleService extends Service {
         @Override
         protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
-            float right = getWidth() - dp(5);
-            float bottom = getHeight() - dp(4);
-            for (int i = 0; i < 3; i++) {
-                float offset = dp(5 + i * 5);
-                canvas.drawLine(right - offset, bottom, right, bottom - offset, gripPaint);
-            }
+            // Keep a generous invisible touch target; no decorative diagonal grip marks.
         }
     }
 
