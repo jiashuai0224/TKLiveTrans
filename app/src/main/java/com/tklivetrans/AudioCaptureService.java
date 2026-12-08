@@ -282,10 +282,10 @@ public final class AudioCaptureService extends Service {
                                                 boolean isFinal, long generation) {
         if (generation != roomGeneration.get() || !roomActive) return;
         SharedPreferences prefs = getSharedPreferences("transcript", MODE_PRIVATE);
+        // Never carry the previous segment's translation onto a newer interim
+        // source snapshot. Keep the translation blank until this exact segment's
+        // translation callback arrives, otherwise unrelated subtitles appear paired.
         String displayTranslation = translatedText == null ? "" : translatedText;
-        if (!isFinal && displayTranslation.isEmpty()) {
-            displayTranslation = prefs.getString("live_translation", "");
-        }
         SharedPreferences.Editor editor = prefs.edit()
                 .putString("text", originalText)
                 .putString("last_text", originalText)
