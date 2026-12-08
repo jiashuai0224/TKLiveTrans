@@ -84,7 +84,7 @@ public final class MainActivity extends Activity {
         });
         TextView provider=label("语音识别：OpenAI Whisper Tiny 多语言模型（手机本地运行，免费，无需 API Key）\n翻译：Google 翻译网络接口 → 简体中文（需要联网）\n首次使用自动下载模型，之后语音识别可离线运行。",12,MUTED,false);
         LinearLayout.LayoutParams providerParams=match();providerParams.topMargin=dp(10);keyCard.addView(provider,providerParams);
-        TextView voiceNote=label("Whisper 使用多语言自动检测。为兼顾手机性能，采用约 5 秒音频窗口、每 3 秒更新一次；若手机处理速度跟不上，系统会丢弃过期窗口以避免字幕延迟不断累积。当前尚未集成人声/伴奏分离，背景音乐可能影响识别。",11,MUTED,false);
+        TextView voiceNote=label("新增 Silero VAD 人声检测：先筛选语音片段，再交给 Whisper；静音、低音量、重复句和常见识别幻觉不会进入字幕或翻译。音乐、伴奏和歌词仍可能被 VAD 误判为人声，无法保证完全过滤；主播说话与音乐重叠时也可能影响识别。",11,MUTED,false);
         LinearLayout.LayoutParams voiceParams=match();voiceParams.topMargin=dp(8);keyCard.addView(voiceNote,voiceParams);
 
         LinearLayout actions=new LinearLayout(this);actions.setOrientation(LinearLayout.VERTICAL);actions.setPadding(0,dp(12),0,0);
