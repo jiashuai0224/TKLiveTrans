@@ -249,7 +249,8 @@ public final class FloatingSubtitleService extends Service {
                 PixelFormat.TRANSLUCENT);
         // Anchor at top-left so resizing moves only the right/bottom edges.
         params.gravity = Gravity.TOP | Gravity.LEFT;
-        params.x = Math.max(0, (getResources().getDisplayMetrics().widthPixels - params.width) / 2);
+        // Keep a small left margin so the right edge has room to expand across the screen.
+        params.x = dp(12);
         params.y = dp(110);
 
         wm.addView(container, params);
