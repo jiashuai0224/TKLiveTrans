@@ -299,17 +299,17 @@ public final class GeminiLiveTranslateClient {
                 if (!chunk.isEmpty()) {
                     String remaining = stripCommittedPrefix(chunk);
                     if (remaining == null) remaining = chunk;
+
+                    // inputTranscription is Gemini's completed transcription event.
+                    // Do not leave short utterances in currentOriginal waiting for
+                    // punctuation/64 characters: many speakers finish with a short
+                    // sentence and the stream may not emit turnComplete for it.
                     if (!remaining.isEmpty()) {
-                        String recognizedDisplay = (currentOriginal + " " + remaining).trim();
-                        if (!recognizedDisplay.isEmpty()) {
-                            // Show the finalized recognition immediately; do not wait
-                            // for Google Translate to finish the segment.
-                            listener.onSubtitleUpdated(recognizedDisplay, "", false);
-                        }
-                        currentOriginal = recognizedDisplay;
-                        enqueueCompletedSegments(false);
+                        currentOriginal = (currentOriginal + " " + remaining).trim();
                     }
                     interimOriginal = "";
+                    enqueueCompletedSegments(true);
+                    interimCommittedPrefix = "";
                 }
             }
 
