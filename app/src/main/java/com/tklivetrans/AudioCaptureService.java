@@ -17,10 +17,13 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import java.util.concurrent.atomic.AtomicLong;
 
 public final class AudioCaptureService extends Service {
     public static final String ACTION_START = "com.tklivetrans.AUDIO_START";
     public static final String ACTION_STOP = "com.tklivetrans.AUDIO_STOP";
+    public static final String ACTION_ROOM_CHANGED = "com.tklivetrans.ROOM_CHANGED";
+    public static final String EXTRA_ROOM_ACTIVE = "room_active";
     public static final String EXTRA_RESULT_CODE = "result_code";
     public static final String EXTRA_RESULT_DATA = "result_data";
 
@@ -35,6 +38,11 @@ public final class AudioCaptureService extends Service {
     private MediaProjection projection;
     private Thread captureThread;
     private volatile GeminiLiveTranslateClient geminiClient;
+    private final AtomicLong roomGeneration = new AtomicLong(0L);
+    private volatile boolean roomActive = true;
+    private volatile String activeApiKey;
+    private volatile String activeModelId;
+    private volatile String activeTargetLang;
 
     @Override
     public void onCreate() {
@@ -47,6 +55,10 @@ public final class AudioCaptureService extends Service {
 
     @Override
     public int onStartCommand(Intent i, int flags, int id) {
+        if (i != null && ACTION_ROOM_CHANGED.equals(i.getAction())) {
+            handleRoomChanged(i.getBooleanExtra(EXTRA_ROOM_ACTIVE, true));
+            return START_NOT_STICKY;
+        }
         if (i == null || ACTION_STOP.equals(i.getAction())) {
             stopCapture("已停止语音采集");
             stopSelf();
@@ -128,23 +140,11 @@ public final class AudioCaptureService extends Service {
 
         status("连接中", "正在连接 " + modelId, 0);
 
-        geminiClient = new GeminiLiveTranslateClient(apiKey, modelId, targetLang, new GeminiLiveTranslateClient.SubtitleListener() {
-            @Override
-            public void onSubtitleUpdated(String originalText, String translatedText, boolean isFinal) {
-                publishTranscript(originalText, translatedText);
-            }
-
-            @Override
-            public void onStatusChanged(String msg) {
-                status("Gemini Live 运行中", msg, 0);
-            }
-
-            @Override
-            public void onError(String message) {
-                status("连接异常", message, 0);
-            }
-        });
-        geminiClient.start();
+        activeApiKey = apiKey;
+        activeModelId = modelId;
+        activeTargetLang = targetLang;
+        roomActive = true;
+        startGeminiClient();
 
         int minBuf = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
         int bufSize = Math.max(minBuf > 0 ? minBuf * 4 : 16384, 16384);
@@ -179,11 +179,11 @@ public final class AudioCaptureService extends Service {
 
                 if (rms >= SILENCE_RMS_THRESHOLD) {
                     silentChunks = 0;
-                    if (geminiClient != null) geminiClient.sendPcmChunk(pcmBuf, offset);
+                    if (roomActive && geminiClient != null) geminiClient.sendPcmChunk(pcmBuf, offset);
                     status("正在实时同传", modelId, rmsInt);
                 } else {
                     silentChunks++;
-                    if (silentChunks <= MAX_SILENT_CHUNKS && geminiClient != null) {
+                    if (roomActive && silentChunks <= MAX_SILENT_CHUNKS && geminiClient != null) {
                         geminiClient.sendPcmChunk(pcmBuf, offset);
                     }
                 }
@@ -202,7 +202,63 @@ public final class AudioCaptureService extends Service {
         }
     }
 
-    private void publishTranscript(String originalText, String translatedText) {
+    private void startGeminiClient() {
+        if (!running || !roomActive || activeApiKey == null) return;
+        final long generation = roomGeneration.get();
+        GeminiLiveTranslateClient client = new GeminiLiveTranslateClient(
+                activeApiKey, activeModelId, activeTargetLang,
+                new GeminiLiveTranslateClient.SubtitleListener() {
+                    @Override
+                    public void onSubtitleUpdated(String originalText, String translatedText, boolean isFinal) {
+                        if (generation == roomGeneration.get() && roomActive) {
+                            publishTranscript(originalText, translatedText, generation);
+                        }
+                    }
+
+                    @Override
+                    public void onStatusChanged(String msg) {
+                        if (generation == roomGeneration.get() && roomActive) {
+                            status("Gemini Live 运行中", msg, 0);
+                        }
+                    }
+
+                    @Override
+                    public void onError(String message) {
+                        if (generation == roomGeneration.get() && roomActive) {
+                            status("连接异常", message, 0);
+                        }
+                    }
+                });
+        geminiClient = client;
+        client.start();
+    }
+
+    private synchronized void handleRoomChanged(boolean active) {
+        roomGeneration.incrementAndGet();
+        roomActive = active;
+        clearTranscript();
+        GeminiLiveTranslateClient old = geminiClient;
+        geminiClient = null;
+        if (old != null) old.stop();
+        if (active && running && activeApiKey != null) {
+            status("切换直播间", "已清空旧字幕，正在建立新直播间识别会话", 0);
+            startGeminiClient();
+        } else if (!active) {
+            status("已离开直播间", "旧直播间识别已停止", 0);
+        }
+    }
+
+    private void clearTranscript() {
+        getSharedPreferences("transcript", MODE_PRIVATE).edit()
+                .putString("text", "")
+                .putString("last_text", "")
+                .putString("translated", "")
+                .putString("last_translation", "")
+                .apply();
+    }
+
+    private void publishTranscript(String originalText, String translatedText, long generation) {
+        if (generation != roomGeneration.get() || !roomActive) return;
         getSharedPreferences("transcript", MODE_PRIVATE).edit()
                 .putString("text", originalText)
                 .putString("last_text", originalText)
@@ -223,6 +279,9 @@ public final class AudioCaptureService extends Service {
 
     private synchronized void stopCapture(String message) {
         running = false;
+        roomActive = false;
+        roomGeneration.incrementAndGet();
+        clearTranscript();
         if (geminiClient != null) {
             geminiClient.stop();
             geminiClient = null;
@@ -235,6 +294,9 @@ public final class AudioCaptureService extends Service {
             try { projection.stop(); } catch (Exception ignored) {}
             projection = null;
         }
+        activeApiKey = null;
+        activeModelId = null;
+        activeTargetLang = null;
         status("已停止", message, 0);
     }
 
