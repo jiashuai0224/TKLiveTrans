@@ -215,7 +215,8 @@ public final class FloatingSubtitleService extends Service {
                 0, WindowManager.LayoutParams.WRAP_CONTENT, 1f);
         footer.addView(latestView, latestLp);
         resizeHandle = new ResizeHandle();
-        LinearLayout.LayoutParams resizeLp = new LinearLayout.LayoutParams(dp(34), dp(28));
+        // Large invisible hit target at the bottom-right corner.
+        LinearLayout.LayoutParams resizeLp = new LinearLayout.LayoutParams(dp(56), dp(48));
         footer.addView(resizeHandle, resizeLp);
         container.addView(footer, new LinearLayout.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT));
@@ -246,7 +247,9 @@ public final class FloatingSubtitleService extends Service {
                 type,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT);
-        params.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+        // Anchor at top-left so resizing moves only the right/bottom edges.
+        params.gravity = Gravity.TOP | Gravity.LEFT;
+        params.x = Math.max(0, (getResources().getDisplayMetrics().widthPixels - params.width) / 2);
         params.y = dp(110);
 
         wm.addView(container, params);
