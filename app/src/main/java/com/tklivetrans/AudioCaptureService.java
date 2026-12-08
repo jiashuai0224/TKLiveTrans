@@ -301,11 +301,10 @@ public final class AudioCaptureService extends Service {
                 history = new JSONArray();
             }
 
-            // Suppress repeated callbacks even when punctuation/spacing differs.
-            // Keep the window short so a speaker repeating a phrase later is retained.
-            boolean duplicate = false;
+            // Match by source alone so the first untranslated row can be completed
+            // in place when the translation callback arrives.
+            boolean matched = false;
             String sourceKey = normalizeTranscriptKey(safeOriginal);
-            String translationKey = normalizeTranscriptKey(displayTranslation);
             long now = System.currentTimeMillis();
             for (int i = history.length() - 1, checked = 0;
                  i >= 0 && checked < 12; i--, checked++) {
@@ -313,18 +312,22 @@ public final class AudioCaptureService extends Service {
                 if (prior == null) continue;
                 long priorTime = prior.optLong("time", 0L);
                 if (priorTime > 0L && now - priorTime > 20_000L) break;
-                if (sourceKey.equals(normalizeTranscriptKey(prior.optString("original", "")))
-                        && translationKey.equals(normalizeTranscriptKey(prior.optString("translated", "")))) {
-                    duplicate = true;
+                if (sourceKey.equals(normalizeTranscriptKey(prior.optString("original", "")))) {
+                    matched = true;
+                    if (!displayTranslation.isEmpty()
+                            && normalizeTranscriptKey(prior.optString("translated", "")).isEmpty()) {
+                        prior.put("translated", displayTranslation);
+                        prior.put("updated", now);
+                    }
                     break;
                 }
             }
-            if (!duplicate) {
+            if (!matched) {
                 JSONObject item = new JSONObject();
                 try {
                     item.put("original", safeOriginal);
                     item.put("translated", displayTranslation);
-                    item.put("time", System.currentTimeMillis());
+                    item.put("time", now);
                     history.put(item);
                 } catch (Exception ignored) {}
             }
