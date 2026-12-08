@@ -135,7 +135,7 @@ public final class AudioCaptureService extends Service {
         }
 
         String modelId = getSharedPreferences("translation", MODE_PRIVATE)
-                .getString("gemini_model", "models/gemini-4-live-translate");
+                .getString("gemini_model", "models/gemini-3.5-transcribe-live");
         String targetLang = getSharedPreferences("translation", MODE_PRIVATE)
                 .getString("target", "zh-CN");
 
@@ -206,7 +206,7 @@ public final class AudioCaptureService extends Service {
         if (!running || !roomActive || activeApiKey == null) return;
         final long generation = roomGeneration.get();
         GeminiLiveTranslateClient client = new GeminiLiveTranslateClient(
-                activeApiKey, activeModelId, activeTargetLang,
+                this, activeApiKey, activeModelId, activeTargetLang,
                 new GeminiLiveTranslateClient.SubtitleListener() {
                     @Override
                     public void onSubtitleUpdated(String originalText, String translatedText, boolean isFinal) {
