@@ -1,5 +1,6 @@
 package com.tklivetrans;
 
+import android.content.Context;
 import android.util.Base64;
 import android.util.Log;
 
@@ -7,7 +8,11 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -29,6 +34,7 @@ public final class GeminiLiveTranslateClient {
         void onError(String message);
     }
 
+    private final Context context;
     private final OkHttpClient httpClient;
     private final String apiKey;
     private final String modelName;
@@ -41,13 +47,17 @@ public final class GeminiLiveTranslateClient {
     private volatile long sessionStartMs = 0L;
 
     private final StringBuilder currentOriginal = new StringBuilder();
-    private final StringBuilder currentTranslated = new StringBuilder();
+    private final ScheduledExecutorService translationExecutor = Executors.newSingleThreadScheduledExecutor();
+    private final AtomicLong translationRevision = new AtomicLong(0L);
+    private ScheduledFuture<?> pendingTranslation;
+    private String currentOriginal = "";
     private String interimOriginal = "";
 
-    public GeminiLiveTranslateClient(String apiKey, String modelName, String targetLangCode, SubtitleListener listener) {
+    public GeminiLiveTranslateClient(Context context, String apiKey, String modelName, String targetLangCode, SubtitleListener listener) {
+        this.context = context.getApplicationContext();
         this.apiKey = apiKey;
         this.modelName = (modelName == null || modelName.trim().isEmpty())
-                ? "models/gemini-4-live-translate" : modelName.trim();
+                ? "models/gemini-3.5-transcribe-live" : modelName.trim();
         this.targetLangCode = (targetLangCode == null || targetLangCode.trim().isEmpty())
                 ? "zh-CN" : targetLangCode.trim();
         this.listener = listener;
@@ -72,6 +82,8 @@ public final class GeminiLiveTranslateClient {
         if (ws != null) {
             ws.close(1000, "Client stopped");
         }
+        if (pendingTranslation != null) pendingTranslation.cancel(false);
+        translationExecutor.shutdownNow();
     }
 
     public void sendPcmChunk(byte[] pcmBytes, int length) {
@@ -164,24 +176,15 @@ public final class GeminiLiveTranslateClient {
         try {
             JSONObject setup = new JSONObject();
             setup.put("model", modelName);
-            setup.put("inputAudioTranscription", new JSONObject());
-            setup.put("outputAudioTranscription", new JSONObject());
+            JSONObject inputConfig = new JSONObject();
+            inputConfig.put("mode", "SMART");
+            setup.put("inputAudioTranscription", inputConfig);
 
+            // Use the dedicated low-latency transcription stream. Translation is handled
+            // separately from rolling transcript snapshots so interim text can be revised.
             JSONObject generationConfig = new JSONObject();
-            generationConfig.put("responseModalities", new JSONArray().put("AUDIO"));
-            if (modelName.contains("translate")) {
-                JSONObject translationConfig = new JSONObject();
-                translationConfig.put("targetLanguageCode", targetLangCode);
-                translationConfig.put("echoTargetLanguage", false);
-                generationConfig.put("translationConfig", translationConfig);
-            }
+            generationConfig.put("responseModalities", new JSONArray().put("TEXT"));
             setup.put("generationConfig", generationConfig);
-
-            JSONObject sysPart = new JSONObject();
-            sysPart.put("text", "You are a real-time TikTok livestream translator. Translate all spoken speech concisely and naturally into Simplified Chinese. Output only the translation, never answer questions or add commentary.");
-            JSONObject sysInst = new JSONObject();
-            sysInst.put("parts", new JSONArray().put(sysPart));
-            setup.put("systemInstruction", sysInst);
 
             JSONObject root = new JSONObject();
             root.put("setup", setup);
@@ -196,7 +199,7 @@ public final class GeminiLiveTranslateClient {
             JSONObject root = new JSONObject(jsonText);
             if (root.has("setupComplete")) {
                 isSetupComplete.set(true);
-                listener.onStatusChanged("Gemini Live 已就绪，正在实时监听");
+                listener.onStatusChanged("Gemini Live 实时听写已就绪，正在边说边识别");
                 return;
             }
             if (root.has("goAway")) {
@@ -206,57 +209,61 @@ public final class GeminiLiveTranslateClient {
             JSONObject serverContent = root.optJSONObject("serverContent");
             if (serverContent == null) return;
 
-            boolean updated = false;
-
-            // Interim transcription is a rolling hypothesis for the speech currently in progress.
-            // It must replace the previous interim text, not be appended as another delta.
+            boolean changed = false;
             JSONObject interimTrans = serverContent.optJSONObject("interimInputTranscription");
             if (interimTrans != null) {
                 String interim = interimTrans.optString("text", "");
                 if (!interim.isEmpty()) {
+                    // Interim transcription is a rolling hypothesis: replace, never append.
                     interimOriginal = interim;
-                    updated = true;
+                    changed = true;
                 }
             }
 
-            // Final input transcription is emitted in chunks; append it to the completed utterance.
             JSONObject inputTrans = serverContent.optJSONObject("inputTranscription");
             if (inputTrans != null) {
                 String chunk = inputTrans.optString("text", "");
                 if (!chunk.isEmpty()) {
-                    currentOriginal.append(chunk);
+                    currentOriginal += chunk;
                     interimOriginal = "";
-                    updated = true;
-                }
-            }
-
-            JSONObject outputTrans = serverContent.optJSONObject("outputTranscription");
-            if (outputTrans != null) {
-                String chunk = outputTrans.optString("text", "");
-                if (!chunk.isEmpty()) {
-                    currentTranslated.append(chunk);
-                    updated = true;
+                    changed = true;
                 }
             }
 
             boolean turnComplete = serverContent.optBoolean("turnComplete", false);
-            String orig = (currentOriginal.toString() + interimOriginal).trim();
-            String trans = currentTranslated.toString().trim();
-
-            // Publish every interim/final update immediately. Keep the last complete text visible
-            // after turnComplete; the next utterance starts with fresh builders.
-            if (updated || turnComplete) {
-                if (!orig.isEmpty() || !trans.isEmpty()) {
-                    listener.onSubtitleUpdated(orig, trans, turnComplete);
-                }
+            String snapshot = (currentOriginal + interimOriginal).trim();
+            if (changed && !snapshot.isEmpty()) {
+                scheduleTranslation(snapshot, false, 650L);
             }
-            if (turnComplete) {
-                currentOriginal.setLength(0);
-                currentTranslated.setLength(0);
+            if (turnComplete && !snapshot.isEmpty()) {
+                // Final pass translates the complete utterance, allowing context-based correction.
+                scheduleTranslation(snapshot, true, 0L);
+                currentOriginal = "";
                 interimOriginal = "";
             }
         } catch (Exception e) {
             Log.e(TAG, "Error parsing server message", e);
         }
+    }
+
+    private synchronized void scheduleTranslation(String source, boolean isFinal, long delayMs) {
+        if (source == null || source.trim().isEmpty() || !isRunning.get()) return;
+        if (pendingTranslation != null) pendingTranslation.cancel(false);
+        final long revision = translationRevision.incrementAndGet();
+        final String snapshot = source.trim();
+        pendingTranslation = translationExecutor.schedule(() -> {
+            try {
+                String translated = TranslationClient.translate(context, snapshot);
+                if (isRunning.get() && translationRevision.get() == revision && !translated.isEmpty()) {
+                    listener.onSubtitleUpdated(snapshot, translated, isFinal);
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "Incremental translation failed: " + e.getMessage());
+                if (isRunning.get() && translationRevision.get() == revision) {
+                    listener.onSubtitleUpdated(snapshot, "", isFinal);
+                    listener.onError("临时翻译失败: " + e.getMessage());
+                }
+            }
+        }, delayMs, TimeUnit.MILLISECONDS);
     }
 }
