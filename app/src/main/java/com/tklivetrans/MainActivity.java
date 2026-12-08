@@ -230,7 +230,7 @@ public final class MainActivity extends Activity {
         hero.setBackground(heroBg);
 
         ImageView avatar = new ImageView(this);
-        avatar.setImageResource(R.mipmap.ic_launcher);
+        avatar.setImageResource(R.drawable.ic_launcher);
         avatar.setScaleType(ImageView.ScaleType.CENTER_CROP);
         avatar.setClipToOutline(true);
         avatar.setOutlineProvider(new ViewOutlineProvider() {
