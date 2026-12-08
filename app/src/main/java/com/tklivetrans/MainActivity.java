@@ -70,6 +70,13 @@ public final class MainActivity extends Activity {
                 new String[]{"GitHub 官方源","Hugging Face 镜像源"});
         downloadAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         modelDownloadSetting.setAdapter(downloadAdapter);
+        modelDownloadSetting.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
+            @Override public void onItemSelected(AdapterView<?> parent,View view,int position,long id){
+                getSharedPreferences("recognition",MODE_PRIVATE).edit()
+                        .putString("model_download_source",position==1?"huggingface":"github").apply();
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent){}
+        });
         keyCard.addView(modelDownloadSetting,match());
         TextView downloadHint=label("下载中断后会保留已下载部分；再次启动识别时会尝试断点续传。不同网络环境下可切换下载源。",11,MUTED,false);
         LinearLayout.LayoutParams downloadHintParams=match();downloadHintParams.topMargin=dp(6);keyCard.addView(downloadHint,downloadHintParams);
