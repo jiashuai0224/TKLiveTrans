@@ -386,12 +386,21 @@ public final class FloatingSubtitleService extends Service {
             TextView original = (TextView) pair.getChildAt(0);
             original.setTextColor(origColor);
             original.setTextSize(origSize);
+            original.setTypeface(resolveSubtitleTypeface(sp.getString("original_font", "default")));
         }
         if (pair.getChildCount() >= 2 && pair.getChildAt(1) instanceof TextView) {
             TextView translated = (TextView) pair.getChildAt(1);
             translated.setTextColor(transColor);
             translated.setTextSize(transSize);
+            translated.setTypeface(resolveSubtitleTypeface(sp.getString("translated_font", "default")));
         }
+    }
+
+    private Typeface resolveSubtitleTypeface(String family) {
+        if ("sans-serif".equals(family) || "serif".equals(family) || "monospace".equals(family)) {
+            return Typeface.create(family, Typeface.NORMAL);
+        }
+        return Typeface.DEFAULT;
     }
 
     private void refreshTranscript() {
@@ -519,7 +528,18 @@ public final class FloatingSubtitleService extends Service {
         @Override
         protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
-            // Keep a generous invisible touch target; no decorative diagonal grip marks.
+            float density = getResources().getDisplayMetrics().density;
+            float right = getWidth() - 7f * density;
+            float bottom = getHeight() - 7f * density;
+            gripPaint.setStyle(Paint.Style.STROKE);
+            gripPaint.setStrokeWidth(2f * density);
+            gripPaint.setStrokeCap(Paint.Cap.ROUND);
+            gripPaint.setColor(0xCC25F4EE);
+            // Three diagonal strokes indicate the free-resize corner.
+            for (int i = 0; i < 3; i++) {
+                float inset = (i + 1) * 5f * density;
+                canvas.drawLine(right - inset, bottom, right, bottom - inset, gripPaint);
+            }
         }
     }
 
