@@ -282,13 +282,22 @@ public final class AudioCaptureService extends Service {
                                                 boolean isFinal, long generation) {
         if (generation != roomGeneration.get() || !roomActive) return;
         SharedPreferences prefs = getSharedPreferences("transcript", MODE_PRIVATE);
-        // Never carry the previous segment's translation onto a newer interim
-        // source snapshot. Keep the translation blank until this exact segment's
-        // translation callback arrives, otherwise unrelated subtitles appear paired.
+        String safeOriginal = originalText == null ? "" : originalText.trim();
+        // Empty interim callbacks can arrive between transcription events. They must
+        // not erase the last visible subtitle or make the floating panel appear blank.
+        if (!isFinal && safeOriginal.isEmpty()) return;
+        String previousLiveOriginal = prefs.getString("live_original", "");
+        String previousLiveTranslation = prefs.getString("live_translation", "");
         String displayTranslation = translatedText == null ? "" : translatedText;
+        // Keep a translation while the same interim phrase is being refreshed with
+        // an empty translation field; clear it only when the source phrase changes.
+        if (!isFinal && displayTranslation.isEmpty()
+                && safeOriginal.equals(previousLiveOriginal)) {
+            displayTranslation = previousLiveTranslation;
+        }
         SharedPreferences.Editor editor = prefs.edit()
-                .putString("text", originalText)
-                .putString("last_text", originalText)
+                .putString("text", safeOriginal)
+                .putString("last_text", safeOriginal)
                 .putString("translated", displayTranslation)
                 .putString("last_translation", displayTranslation)
                 .putLong("revision", prefs.getLong("revision", 0L) + 1L);
@@ -318,7 +327,7 @@ public final class AudioCaptureService extends Service {
                     .putString("live_original", "")
                     .putString("live_translation", "");
         } else {
-            editor.putString("live_original", originalText == null ? "" : originalText)
+            editor.putString("live_original", safeOriginal)
                     .putString("live_translation", displayTranslation);
         }
         editor.apply();
