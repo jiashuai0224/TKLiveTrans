@@ -13,8 +13,8 @@ android {
         applicationId 'com.tklivetrans'
         minSdk 26
         targetSdk 32
-        versionCode 3
-        versionName '0.2.2-local-model-import'
+        versionCode 4
+        versionName '0.2.3-download-folder'
     }
 }
 
