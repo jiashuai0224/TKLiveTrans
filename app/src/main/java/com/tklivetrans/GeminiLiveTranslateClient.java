@@ -35,7 +35,6 @@ public final class GeminiLiveTranslateClient {
 
     public interface SubtitleListener {
         void onSubtitleUpdated(String originalText, String translatedText, boolean isFinal);
-        void onLiveSubtitleFiltered(String remainingText);
         void onStatusChanged(String status);
         void onError(String message);
     }
@@ -283,12 +282,9 @@ public final class GeminiLiveTranslateClient {
                         remaining = interim;
                     }
                     interimOriginal = remaining;
-                    // Publish recognized speech immediately, before phrase splitting
-                    // removes completed pieces into the translation queue.
-                    String interimDisplay = (currentOriginal + " " + interim).trim();
-                    if (!interimDisplay.isEmpty()) {
-                        listener.onSubtitleUpdated(interimDisplay, "", false);
-                    }
+                    // Split completed phrases first, then publish the remaining live
+                    // buffer once at the end of this server event. Publishing the raw
+                    // cumulative snapshot here caused brief duplicate/flash rows.
                     enqueueInterimSegments();
                 }
             }
@@ -328,7 +324,9 @@ public final class GeminiLiveTranslateClient {
             }
 
             String live = (currentOriginal + " " + interimOriginal).trim();
-            if (!live.isEmpty()) listener.onSubtitleUpdated(live, "", false);
+            // Publish even an empty snapshot so the UI can retire the live row after
+            // a segment is committed; its finalized copy is stored in history.
+            listener.onSubtitleUpdated(live, "", false);
         } catch (Exception e) {
             Log.e(TAG, "Error parsing server message", e);
         }
@@ -474,10 +472,9 @@ public final class GeminiLiveTranslateClient {
                 }
                 if (!isRunning.get()) return;
                 if (lyric) {
-                    synchronized (GeminiLiveTranslateClient.this) {
-                        String remainingLive = (currentOriginal + " " + interimOriginal).trim();
-                        listener.onLiveSubtitleFiltered(remainingLive);
-                    }
+                    // The segment has already been removed from the live buffer before
+                    // this asynchronous classifier runs. Never clear the live row here:
+                    // it may now contain newer host speech.
                     Log.i(TAG, "Filtered likely background-song lyric segment");
                     return;
                 }
@@ -492,7 +489,11 @@ public final class GeminiLiveTranslateClient {
                     translatedSegmentKeys.remove(key);
                 }
                 Log.w(TAG, "Segment translation failed: " + e.getMessage());
-                if (isRunning.get()) listener.onError("分段翻译失败: " + e.getMessage());
+                // Preserve recognized source text in history even if translation fails.
+                if (isRunning.get()) {
+                    listener.onSubtitleUpdated(segment, "", true);
+                    listener.onError("分段翻译失败: " + e.getMessage());
+                }
             }
         });
     }
