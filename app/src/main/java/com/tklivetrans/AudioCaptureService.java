@@ -316,8 +316,12 @@ public final class AudioCaptureService extends Service {
                     matched = true;
                     if (!displayTranslation.isEmpty()
                             && normalizeTranscriptKey(prior.optString("translated", "")).isEmpty()) {
-                        prior.put("translated", displayTranslation);
-                        prior.put("updated", now);
+                        try {
+                            prior.put("translated", displayTranslation);
+                            prior.put("updated", now);
+                        } catch (org.json.JSONException e) {
+                            android.util.Log.w("AudioCaptureService", "Failed to update subtitle translation", e);
+                        }
                     }
                     break;
                 }
