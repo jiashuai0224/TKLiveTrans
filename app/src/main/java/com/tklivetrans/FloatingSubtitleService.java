@@ -504,7 +504,7 @@ public final class FloatingSubtitleService extends Service {
         pair.addView(originalText, new LinearLayout.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT));
 
-        if (translated != null && !translated.isEmpty()) {
+        if (shouldShowTranslation(original, translated)) {
             TextView translatedText = new TextView(this);
             translatedText.setText(translated);
             translatedText.setTextColor(Color.rgb(98, 217, 197));
@@ -527,6 +527,23 @@ public final class FloatingSubtitleService extends Service {
         return pair;
     }
 
+    // Do not render a second line when translation is effectively identical to source.
+    // This commonly happens when the speaker already speaks the selected target language.
+    private boolean shouldShowTranslation(String original, String translated) {
+        if (translated == null || translated.trim().isEmpty()) return false;
+        if (original == null || original.trim().isEmpty()) return true;
+        return !normalizeSubtitleForCompare(original).equals(normalizeSubtitleForCompare(translated));
+    }
+
+    private String normalizeSubtitleForCompare(String value) {
+        StringBuilder normalized = new StringBuilder();
+        for (int i = 0; i < value.length(); i++) {
+            char ch = Character.toLowerCase(value.charAt(i));
+            if (Character.isLetterOrDigit(ch)) normalized.append(ch);
+        }
+        return normalized.toString();
+    }
+
     private void updateTranscriptPair(LinearLayout pair, String original, String translated) {
         if (pair == null) return;
         TextView originalView = pair.getChildCount() > 0 && pair.getChildAt(0) instanceof TextView
@@ -534,7 +551,7 @@ public final class FloatingSubtitleService extends Service {
         if (originalView != null) originalView.setText(original == null ? "" : original);
         TextView translatedView = pair.getChildCount() > 1 && pair.getChildAt(1) instanceof TextView
                 ? (TextView) pair.getChildAt(1) : null;
-        if (translated != null && !translated.isEmpty()) {
+        if (shouldShowTranslation(original, translated)) {
             if (translatedView == null) {
                 translatedView = new TextView(this);
                 translatedView.setTextColor(Color.rgb(98, 217, 197));
