@@ -56,7 +56,7 @@ public final class SherpaModelManager {
         String base = "huggingface".equals(source) ? HUGGINGFACE_BASE : GITHUB_BASE;
         String sourceName = "huggingface".equals(source) ? "Hugging Face" : "GitHub 官方源";
         if (listener != null) listener.onProgress("下载源：" + sourceName + "；支持断点续传");
-        File packed = new File(root, archive + ".part");
+        File packed = new File(root, archive + ("huggingface".equals(source) ? ".huggingface.part" : ".github.part"));
         download(base + archive, packed, listener);
         File ready = new File(root, archive);
         if (ready.exists() && !ready.delete()) throw new IOException("无法替换旧模型压缩包");
