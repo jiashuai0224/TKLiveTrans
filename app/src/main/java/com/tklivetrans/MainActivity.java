@@ -20,7 +20,7 @@ import java.text.DateFormat;
 import java.util.Date;
 
 public final class MainActivity extends Activity {
-    private static final int REQUEST_MEDIA_PROJECTION=4201, REQUEST_RECORD_AUDIO=4202;
+    private static final int REQUEST_MEDIA_PROJECTION=4201, REQUEST_RECORD_AUDIO=4202, REQUEST_MODEL_FOLDER=4203;
     private static final int BG=0xFF0B1020, CARD=0xFF151E32, CARD_ALT=0xFF1B2940;
     private static final int TEXT=0xFFF3F6FC, MUTED=0xFF9EABC2, ACCENT=0xFF54E0C1, BLUE=0xFF6E9CFF;
     private static final String[] COLOR_NAMES={"白色","黄色","青色","绿色","橙色","粉色","红色"};
@@ -89,10 +89,20 @@ public final class MainActivity extends Activity {
             @Override public void onNothingSelected(AdapterView<?> parent){}
         });
         keyCard.addView(modelDownloadSetting,match());
-        TextView downloadHint=label("下载中断后会保留已下载部分；再次启动识别时会尝试断点续传。不同网络环境下可切换下载源。",11,MUTED,false);
+        TextView downloadHint=label("下载中断后会保留已下载部分。下载完成后请用手机解压工具解压，再导入模型。建议先选择“手机存储”位置，方便文件管理器访问 Android/data 下的压缩包。",11,MUTED,false);
         LinearLayout.LayoutParams downloadHintParams=match();downloadHintParams.topMargin=dp(6);keyCard.addView(downloadHint,downloadHintParams);
         modelPathText=label("",11,MUTED,false);
         LinearLayout.LayoutParams modelPathParams=match();modelPathParams.topMargin=dp(7);keyCard.addView(modelPathText,modelPathParams);
+        Button importModel=actionButton("从手机解压目录导入模型",false);
+        LinearLayout.LayoutParams importModelParams=match();importModelParams.topMargin=dp(10);keyCard.addView(importModel,importModelParams);
+        importModel.setOnClickListener(v->{
+            try{
+                Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                pick.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                startActivityForResult(pick,REQUEST_MODEL_FOLDER);
+                setMessage("请选择手机解压工具解压后的模型文件夹。");
+            }catch(Exception e){setMessage("无法打开文件夹选择器："+e.getMessage());}
+        });
         modelStorageSetting.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
             @Override public void onItemSelected(AdapterView<?> parent,View view,int position,long id){
                 getSharedPreferences("recognition",MODE_PRIVATE).edit()
@@ -212,7 +222,24 @@ public final class MainActivity extends Activity {
     private void beginPermissionFlow(){if(Build.VERSION.SDK_INT<29){setMessage("需要 Android 10 或更高版本");return;}if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},REQUEST_RECORD_AUDIO);return;}requestProjectionConsent();}
     private void requestProjectionConsent(){MediaProjectionManager m=(MediaProjectionManager)getSystemService(MEDIA_PROJECTION_SERVICE);startActivityForResult(m.createScreenCaptureIntent(),REQUEST_MEDIA_PROJECTION);}
     @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==REQUEST_RECORD_AUDIO){if(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED)requestProjectionConsent();else setMessage("未获得录音权限");}}
-    @Override protected void onActivityResult(int r,int c,Intent d){super.onActivityResult(r,c,d);if(r==REQUEST_MEDIA_PROJECTION){if(c==RESULT_OK&&d!=null){Intent s=new Intent(this,AudioCaptureService.class).setAction(AudioCaptureService.ACTION_START);s.putExtra(AudioCaptureService.EXTRA_RESULT_CODE,c);s.putExtra(AudioCaptureService.EXTRA_RESULT_DATA,d);if(Build.VERSION.SDK_INT>=26)startForegroundService(s);else startService(s);setMessage("已授权，正在启动本地流式识别与翻译…");}else setMessage("已取消系统捕获授权");}}
+    @Override protected void onActivityResult(int r,int c,Intent d){super.onActivityResult(r,c,d);
+        if(r==REQUEST_MODEL_FOLDER){
+            if(c==RESULT_OK && d!=null && d.getData()!=null){
+                android.net.Uri uri=d.getData();
+                try{getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(Exception ignored){}
+                String key=getSharedPreferences("recognition",MODE_PRIVATE).getString("model","zh_en");
+                setMessage("正在导入模型文件，请保持 APP 在前台…");
+                new Thread(()->{
+                    try{
+                        SherpaModelManager.ModelFiles files=SherpaModelManager.importFromFolder(this,uri,key,
+                                message->runOnUiThread(()->setMessage(message)));
+                        runOnUiThread(()->setMessage("模型文件导入成功。下次开始识别时会初始化引擎并验证模型。"));
+                    }catch(Exception e){runOnUiThread(()->setMessage("模型导入失败："+e.getMessage()));}
+                },"TKLT-Model-Import").start();
+            }else setMessage("已取消模型文件夹选择");
+            return;
+        }
+        if(r==REQUEST_MEDIA_PROJECTION){if(c==RESULT_OK&&d!=null){Intent s=new Intent(this,AudioCaptureService.class).setAction(AudioCaptureService.ACTION_START);s.putExtra(AudioCaptureService.EXTRA_RESULT_CODE,c);s.putExtra(AudioCaptureService.EXTRA_RESULT_DATA,d);if(Build.VERSION.SDK_INT>=26)startForegroundService(s);else startService(s);setMessage("已授权，正在启动本地流式识别与翻译…");}else setMessage("已取消系统捕获授权");}}
     @Override protected void onResume(){
         super.onResume();
         statusHandler.removeCallbacks(statusRefreshTask);
