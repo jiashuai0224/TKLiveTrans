@@ -42,12 +42,10 @@ public final class MainActivity extends Activity {
             0xFFFFFFFF, 0xFFFFE066, 0xFF25F4EE, 0xFF4ADE80, 0xFFFB923C, 0xFFF472B6, 0xFFFE2C55
     };
     private static final String[] LIVE_MODEL_LABELS = {
-            "gemini-4-live-translate（专用同传，20K TPM）",
-            "gemini-4-live（高免费额度，65K TPM）"
+            "gemini-3.5-transcribe-live（低延迟实时识别 + 增量翻译）"
     };
     private static final String[] LIVE_MODEL_IDS = {
-            "models/gemini-4-live-translate",
-            "models/gemini-4-live"
+            "models/gemini-3.5-transcribe-live"
     };
 
     private EditText geminiKeyInput;
