@@ -112,22 +112,12 @@ public final class AudioCaptureService extends Service {
             if (!running) return;
 
             localRecognizer = new WhisperOfflineRecognizer(files);
-            SileroVadModelConfig silero = SileroVadModelConfig.builder()
-                    .setModel(files.vad.getAbsolutePath())
-                    .setThreshold(0.60f)
-                    .setMinSilenceDuration(0.35f)
-                    .setMinSpeechDuration(0.60f)
-                    .setMaxSpeechDuration(5.0f)
-                    .setWindowSize(VAD_WINDOW)
-                    .build();
-            VadModelConfig vadConfig = VadModelConfig.builder()
-                    .setSileroVadModelConfig(silero)
-                    .setSampleRate(SAMPLE_RATE)
-                    .setNumThreads(1)
-                    .setDebug(false)
-                    .setProvider("cpu")
-                    .build();
-            speechVad = new Vad(vadConfig);
+            SileroVadModelConfig silero = new SileroVadModelConfig(
+                    files.vad.getAbsolutePath(), 0.60f, 0.35f, 0.60f, VAD_WINDOW, 5.0f);
+            VadModelConfig vadConfig = new VadModelConfig(
+                    silero, new com.k2fsa.sherpa.onnx.TenVadModelConfig(),
+                    SAMPLE_RATE, 1, "cpu", false);
+            speechVad = new Vad(null, vadConfig);
 
             recognitionExecutor = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS,
                     new ArrayBlockingQueue<>(1), r -> new Thread(r, "TKLiveTrans-Whisper-ASR"));
