@@ -14,7 +14,7 @@ android {
         minSdk 26
         targetSdk 32
         versionCode 3
-        versionName '0.2.1-permission-storage-fix'
+        versionName '0.2.2-local-model-import'
     }
 }
 
