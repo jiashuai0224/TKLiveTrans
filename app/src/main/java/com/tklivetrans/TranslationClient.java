@@ -21,6 +21,55 @@ public final class TranslationClient {
         return google(text, target);
     }
 
+    /**
+     * Conservative song-lyric classifier. If the classifier request fails, callers
+     * should keep the subtitle rather than risk dropping normal speech.
+     */
+    public static boolean isLikelySongLyric(String apiKey, String text, String recentContext) throws Exception {
+        if (apiKey == null || apiKey.trim().isEmpty() || text == null || text.trim().isEmpty()) return false;
+        String prompt = "Classify the CURRENT live-stream transcript segment. Return exactly LYRIC or SPEECH. "
+                + "LYRIC means words clearly being sung as part of background music/song. "
+                + "SPEECH means a host speaking, chatting, reacting, reading comments, or any ambiguous case. "
+                + "Be conservative: only choose LYRIC when the current segment and context strongly indicate sung song lyrics. "
+                + "Do not classify ordinary spoken sentences, even if poetic or repetitive, as lyrics.\\n"
+                + "Recent context: " + (recentContext == null ? "" : recentContext)
+                + "\\nCURRENT SEGMENT: " + text;
+        JSONObject part = new JSONObject().put("text", prompt);
+        JSONObject content = new JSONObject().put("parts", new JSONArray().put(part));
+        JSONObject generation = new JSONObject().put("temperature", 0).put("maxOutputTokens", 8);
+        JSONObject requestBody = new JSONObject()
+                .put("contents", new JSONArray().put(content))
+                .put("generationConfig", generation);
+        URL url = new URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key="
+                + URLEncoder.encode(apiKey.trim(), "UTF-8"));
+        HttpURLConnection connection = (HttpURLConnection) url.openConnection();
+        connection.setRequestMethod("POST");
+        connection.setConnectTimeout(4500);
+        connection.setReadTimeout(4500);
+        connection.setDoOutput(true);
+        connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+        try {
+            byte[] payload = requestBody.toString().getBytes("UTF-8");
+            connection.getOutputStream().write(payload);
+            int code = connection.getResponseCode();
+            InputStream stream = code >= 200 && code < 300
+                    ? connection.getInputStream() : connection.getErrorStream();
+            String response = read(stream);
+            if (code < 200 || code >= 300) throw new IOException("Gemini 歌词判断 HTTP " + code);
+            JSONObject root = new JSONObject(response);
+            JSONArray candidates = root.optJSONArray("candidates");
+            if (candidates == null || candidates.length() == 0) return false;
+            JSONObject candidate = candidates.optJSONObject(0);
+            JSONObject responseContent = candidate == null ? null : candidate.optJSONObject("content");
+            JSONArray parts = responseContent == null ? null : responseContent.optJSONArray("parts");
+            if (parts == null || parts.length() == 0) return false;
+            String result = parts.optJSONObject(0) == null ? "" : parts.optJSONObject(0).optString("text", "");
+            return "LYRIC".equalsIgnoreCase(result.trim());
+        } finally {
+            connection.disconnect();
+        }
+    }
+
     public static String test(Context context, String text) throws Exception {
         return translate(context, text);
     }
