@@ -275,11 +275,15 @@ public final class AudioCaptureService extends Service {
                                                 boolean isFinal, long generation) {
         if (generation != roomGeneration.get() || !roomActive) return;
         SharedPreferences prefs = getSharedPreferences("transcript", MODE_PRIVATE);
+        String displayTranslation = translatedText == null ? "" : translatedText;
+        if (!isFinal && displayTranslation.isEmpty()) {
+            displayTranslation = prefs.getString("live_translation", "");
+        }
         SharedPreferences.Editor editor = prefs.edit()
                 .putString("text", originalText)
                 .putString("last_text", originalText)
-                .putString("translated", translatedText)
-                .putString("last_translation", translatedText)
+                .putString("translated", displayTranslation)
+                .putString("last_translation", displayTranslation)
                 .putLong("revision", prefs.getLong("revision", 0L) + 1L);
 
         if (isFinal) {
@@ -293,7 +297,7 @@ public final class AudioCaptureService extends Service {
                 JSONObject item = new JSONObject();
                 try {
                     item.put("original", originalText.trim());
-                    item.put("translated", translatedText == null ? "" : translatedText.trim());
+                    item.put("translated", displayTranslation.trim());
                     item.put("time", System.currentTimeMillis());
                     history.put(item);
                 } catch (Exception ignored) {}
@@ -308,7 +312,7 @@ public final class AudioCaptureService extends Service {
                     .putString("live_translation", "");
         } else {
             editor.putString("live_original", originalText == null ? "" : originalText)
-                    .putString("live_translation", translatedText == null ? "" : translatedText);
+                    .putString("live_translation", displayTranslation);
         }
         editor.apply();
     }

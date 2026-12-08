@@ -234,11 +234,15 @@ public final class GeminiLiveTranslateClient {
             boolean turnComplete = serverContent.optBoolean("turnComplete", false);
             String snapshot = (currentOriginal + interimOriginal).trim();
             if (!snapshot.isEmpty()) {
+                // Publish the recognized words immediately; do not wait for the network translator.
+                if (changed) {
+                    listener.onSubtitleUpdated(snapshot, "", false);
+                }
                 if (finalizedChunk || turnComplete) {
                     // Wait briefly for out-of-order transcription updates, then commit the utterance.
                     scheduleTranslation(snapshot, true, 900L);
                 } else if (changed) {
-                    scheduleTranslation(snapshot, false, 650L);
+                    scheduleTranslation(snapshot, false, 400L);
                 }
             }
         } catch (Exception e) {
