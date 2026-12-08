@@ -63,6 +63,10 @@ public final class FloatingSubtitleService extends Service {
     private long lastRevision = Long.MIN_VALUE;
     private boolean followLatest = true;
     private int maxTranscriptHeight;
+    private String renderedHistoryJson = null;
+    private LinearLayout livePair;
+    private String renderedLiveOriginal = "";
+    private String renderedLiveTranslation = "";
 
     private final Runnable updater = new Runnable() {
         @Override
@@ -420,19 +424,30 @@ public final class FloatingSubtitleService extends Service {
 
         int oldScrollY = scrollView.getScrollY();
         boolean wasFollowing = followLatest;
+        String historyJson = sp.getString("history_json", "[]");
         JSONArray history;
         try {
-            history = new JSONArray(sp.getString("history_json", "[]"));
+            history = new JSONArray(historyJson);
         } catch (Exception e) {
             history = new JSONArray();
+            historyJson = "[]";
         }
 
-        transcriptContent.removeAllViews();
-        for (int i = 0; i < history.length(); i++) {
-            JSONObject item = history.optJSONObject(i);
-            if (item != null) {
-                addTranscriptPair(item.optString("original", ""), item.optString("translated", ""));
+        // Rebuild only when finalized history changes. Interim updates now modify a
+        // single live row instead of deleting/recreating the entire scroll content.
+        boolean historyChanged = !historyJson.equals(renderedHistoryJson);
+        if (historyChanged) {
+            transcriptContent.removeAllViews();
+            livePair = null;
+            renderedLiveOriginal = "";
+            renderedLiveTranslation = "";
+            for (int i = 0; i < history.length(); i++) {
+                JSONObject item = history.optJSONObject(i);
+                if (item != null) {
+                    addTranscriptPair(item.optString("original", ""), item.optString("translated", ""));
+                }
             }
+            renderedHistoryJson = historyJson;
         }
 
         String liveOriginal = sp.getString("live_original", "");
@@ -444,7 +459,19 @@ public final class FloatingSubtitleService extends Service {
             }
         }
         if (!liveOriginal.isEmpty() || !liveTranslation.isEmpty()) {
-            addTranscriptPair(liveOriginal, liveTranslation);
+            if (livePair == null) {
+                livePair = addTranscriptPair(liveOriginal, liveTranslation);
+            } else if (!liveOriginal.equals(renderedLiveOriginal)
+                    || !liveTranslation.equals(renderedLiveTranslation)) {
+                updateTranscriptPair(livePair, liveOriginal, liveTranslation);
+            }
+            renderedLiveOriginal = liveOriginal;
+            renderedLiveTranslation = liveTranslation;
+        } else if (livePair != null) {
+            transcriptContent.removeView(livePair);
+            livePair = null;
+            renderedLiveOriginal = "";
+            renderedLiveTranslation = "";
         }
 
         lastRevision = revision;
@@ -459,8 +486,8 @@ public final class FloatingSubtitleService extends Service {
         });
     }
 
-    private void addTranscriptPair(String original, String translated) {
-        if (original == null || original.isEmpty()) return;
+    private LinearLayout addTranscriptPair(String original, String translated) {
+        if (original == null || original.isEmpty()) return null;
         LinearLayout pair = new LinearLayout(this);
         pair.setOrientation(LinearLayout.VERTICAL);
         pair.setPadding(dp(1), dp(1), dp(2), dp(2));
@@ -497,7 +524,35 @@ public final class FloatingSubtitleService extends Service {
         transcriptContent.addView(pair, new LinearLayout.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT));
         applyStyleToPair(pair);
+        return pair;
+    }
 
+    private void updateTranscriptPair(LinearLayout pair, String original, String translated) {
+        if (pair == null) return;
+        TextView originalView = pair.getChildCount() > 0 && pair.getChildAt(0) instanceof TextView
+                ? (TextView) pair.getChildAt(0) : null;
+        if (originalView != null) originalView.setText(original == null ? "" : original);
+        TextView translatedView = pair.getChildCount() > 1 && pair.getChildAt(1) instanceof TextView
+                ? (TextView) pair.getChildAt(1) : null;
+        if (translated != null && !translated.isEmpty()) {
+            if (translatedView == null) {
+                translatedView = new TextView(this);
+                translatedView.setTextColor(Color.rgb(98, 217, 197));
+                translatedView.setTextSize(18);
+                translatedView.setTypeface(Typeface.DEFAULT_BOLD);
+                translatedView.setGravity(Gravity.START);
+                translatedView.setIncludeFontPadding(false);
+                translatedView.setLineSpacing(0, 1.0f);
+                translatedView.setShadowLayer(dp(2), 0f, dp(1), 0x99000000);
+                translatedView.setOnTouchListener(this::panelTouch);
+                pair.addView(translatedView, new LinearLayout.LayoutParams(
+                        WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT));
+            }
+            translatedView.setText(translated);
+            applyStyleToPair(pair);
+        } else if (translatedView != null) {
+            pair.removeView(translatedView);
+        }
     }
 
     private void removePanel() {
