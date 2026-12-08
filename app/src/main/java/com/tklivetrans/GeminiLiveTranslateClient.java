@@ -64,6 +64,8 @@ public final class GeminiLiveTranslateClient {
     private String interimOriginal = "";
     // Text already translated from cumulative interim snapshots; strip it from later updates.
     private String interimCommittedPrefix = "";
+    // Last cumulative final-transcription snapshot within the current Gemini turn.
+    private String lastFinalTranscriptionSnapshot = "";
     private final Set<String> translatedSegmentKeys = new LinkedHashSet<>();
     private final List<String> recentSegments = new ArrayList<>();
 
@@ -142,12 +144,14 @@ public final class GeminiLiveTranslateClient {
         }
     }
 
-    private void reconnect() {
+    private synchronized void reconnect() {
         isSetupComplete.set(false);
+        // Preserve recognized text that has not yet reached the translation queue.
+        flushBufferedSpeech();
         currentOriginal = "";
         interimOriginal = "";
         interimCommittedPrefix = "";
-        translatedSegmentKeys.clear();
+        lastFinalTranscriptionSnapshot = "";
         WebSocket oldWs = this.webSocket;
         this.webSocket = null;
         if (oldWs != null) {
@@ -297,8 +301,7 @@ public final class GeminiLiveTranslateClient {
                     lastTranscription = chunk.length() > 64 ? chunk.substring(0, 64) : chunk;
                 }
                 if (!chunk.isEmpty()) {
-                    String remaining = stripCommittedPrefix(chunk);
-                    if (remaining == null) remaining = chunk;
+                    String remaining = extractNewFinalSnapshot(chunk);
 
                     // inputTranscription is Gemini's completed transcription event.
                     // Do not leave short utterances in currentOriginal waiting for
@@ -321,6 +324,7 @@ public final class GeminiLiveTranslateClient {
                 }
                 enqueueCompletedSegments(true);
                 interimCommittedPrefix = "";
+                lastFinalTranscriptionSnapshot = "";
             }
 
             String live = (currentOriginal + " " + interimOriginal).trim();
@@ -330,6 +334,48 @@ public final class GeminiLiveTranslateClient {
         } catch (Exception e) {
             Log.e(TAG, "Error parsing server message", e);
         }
+    }
+
+
+    /**
+     * Gemini may emit progressively longer inputTranscription snapshots in one turn.
+     * Ignore repeats/regressions and enqueue only the newly added suffix.
+     */
+    private String extractNewFinalSnapshot(String snapshot) {
+        String current = snapshot == null ? "" : snapshot.trim();
+        if (current.isEmpty()) return "";
+        String previous = lastFinalTranscriptionSnapshot == null ? "" : lastFinalTranscriptionSnapshot.trim();
+        lastFinalTranscriptionSnapshot = current;
+        if (previous.isEmpty()) return current;
+
+        String prevNorm = normalizeForMatch(previous);
+        String currNorm = normalizeForMatch(current);
+        if (prevNorm.isEmpty() || currNorm.isEmpty()) return current;
+        if (currNorm.equals(prevNorm) || prevNorm.startsWith(currNorm)) return "";
+
+        int common = 0;
+        while (common < prevNorm.length() && common < currNorm.length()
+                && prevNorm.charAt(common) == currNorm.charAt(common)) common++;
+        int threshold = Math.max(8, Math.round(prevNorm.length() * 0.65f));
+        if (common < threshold) return current;
+
+        int consumed = 0;
+        int normalizedCount = 0;
+        while (consumed < current.length() && normalizedCount < common) {
+            char c = Character.toLowerCase(current.charAt(consumed));
+            if (Character.isLetterOrDigit(c)) normalizedCount++;
+            consumed++;
+        }
+        return current.substring(consumed).trim();
+    }
+
+    /** Flush buffered recognized text before timed refresh or goAway reconnect. */
+    private void flushBufferedSpeech() {
+        String pending = ((currentOriginal == null ? "" : currentOriginal) + " "
+                + (interimOriginal == null ? "" : interimOriginal)).trim();
+        currentOriginal = pending;
+        interimOriginal = "";
+        if (!currentOriginal.isEmpty()) enqueueCompletedSegments(true);
     }
 
     /** Remove the already translated prefix from later cumulative/final snapshots. */
@@ -478,6 +524,9 @@ public final class GeminiLiveTranslateClient {
                     Log.i(TAG, "Filtered likely background-song lyric segment");
                     return;
                 }
+                // Save source text before the translation request; the later callback
+                // updates this same history row with the translated text.
+                listener.onSubtitleUpdated(segment, "", true);
                 String translated = TranslationClient.translate(context, segment);
                 if (isRunning.get() && !translated.isEmpty()) {
                     listener.onSubtitleUpdated(segment, translated, true);
