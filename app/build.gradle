@@ -35,6 +35,12 @@ android {
             minifyEnabled false
         }
     }
+
+    // Keep targetSdk 32 for compatibility; this is a sideloaded app, not a Play Store release.
+    // AGP's release lint otherwise fails solely because Play policy requires a newer target SDK.
+    lint {
+        disable 'ExpiredTargetSdkVersion'
+    }
 }
 
 dependencies {
