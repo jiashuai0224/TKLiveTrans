@@ -70,6 +70,7 @@ public final class FloatingSubtitleService extends Service {
             if (container != null) {
                 applyStyle();
                 refreshTranscript();
+                updateResizeHandleVisibility();
                 handler.postDelayed(this, 150);
             }
         }
@@ -210,7 +211,8 @@ public final class FloatingSubtitleService extends Service {
 
         LinearLayout footer = new LinearLayout(this);
         footer.setOrientation(LinearLayout.HORIZONTAL);
-        footer.setGravity(Gravity.CENTER_VERTICAL);
+        // Keep the resize grip anchored to the actual bottom-right corner.
+        footer.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams latestLp = new LinearLayout.LayoutParams(
                 0, WindowManager.LayoutParams.WRAP_CONTENT, 1f);
         footer.addView(latestView, latestLp);
@@ -363,6 +365,17 @@ public final class FloatingSubtitleService extends Service {
             default:
                 return true;
         }
+    }
+
+    private void updateResizeHandleVisibility() {
+        if (resizeHandle == null) return;
+        String audioStatus = getSharedPreferences("audio", MODE_PRIVATE)
+                .getString("status", "已停止");
+        boolean capturing = "连接中".equals(audioStatus)
+                || "正在实时同传".equals(audioStatus)
+                || "Gemini Live 运行中".equals(audioStatus)
+                || "切换直播间".equals(audioStatus);
+        resizeHandle.setVisibility(capturing ? View.GONE : View.VISIBLE);
     }
 
     private void applyStyle() {
