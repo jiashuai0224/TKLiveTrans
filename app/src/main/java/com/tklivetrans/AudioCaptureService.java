@@ -16,11 +16,11 @@ public final class AudioCaptureService extends Service {
     public static final String EXTRA_RESULT_CODE="result_code", EXTRA_RESULT_DATA="result_data";
     private static final String CHANNEL="asr";
     private volatile boolean running;
-    private AudioRecord recorder;
-    private MediaProjection projection;
-    private Thread captureThread;
-    private ThreadPoolExecutor translator;
-    private SherpaStreamingRecognizer localRecognizer;
+    private volatile AudioRecord recorder;
+    private volatile MediaProjection projection;
+    private volatile Thread captureThread;
+    private volatile ThreadPoolExecutor translator;
+    private volatile SherpaStreamingRecognizer localRecognizer;
 
     @Override public void onCreate() {
         super.onCreate();
