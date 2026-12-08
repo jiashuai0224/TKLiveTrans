@@ -36,8 +36,6 @@ public final class AudioCaptureService extends Service {
     private static final int NOTIF_ID = 4201;
     private static final int SAMPLE_RATE = 16000;
     private static final int CHUNK_BYTES_100MS = 3200;
-    private static final double SILENCE_RMS_THRESHOLD = 0.008;
-    private static final int MAX_SILENT_CHUNKS = 12;
     private static final int MAX_HISTORY_ITEMS = 80;
 
     private volatile boolean running;
@@ -163,8 +161,6 @@ public final class AudioCaptureService extends Service {
                     .build();
 
             byte[] pcmBuf = new byte[CHUNK_BYTES_100MS];
-            int silentChunks = 0;
-
             record.startRecording();
             while (running) {
                 int offset = 0;
@@ -178,16 +174,14 @@ public final class AudioCaptureService extends Service {
                 double rms = calculateRmsPcm16(pcmBuf, offset);
                 long rmsInt = Math.round(rms * 10000);
 
-                if (rms >= SILENCE_RMS_THRESHOLD) {
-                    silentChunks = 0;
-                    if (roomActive && geminiClient != null) geminiClient.sendPcmChunk(pcmBuf, offset);
-                    status("正在实时同传", modelId, rmsInt);
-                } else {
-                    silentChunks++;
-                    if (roomActive && silentChunks <= MAX_SILENT_CHUNKS && geminiClient != null) {
-                        geminiClient.sendPcmChunk(pcmBuf, offset);
-                    }
+                // Keep the PCM stream continuous, including quiet speech and silence.
+                // Gemini Live performs server-side voice activity detection; stopping
+                // silence packets after a fixed count can prevent VAD from seeing speech
+                // boundaries and can drop low-volume speakers entirely.
+                if (roomActive && geminiClient != null) {
+                    geminiClient.sendPcmChunk(pcmBuf, offset);
                 }
+                status("音频采集中", modelId, rmsInt);
             }
         } catch (Throwable t) {
             status("音频采集异常", t.getMessage(), 0);
