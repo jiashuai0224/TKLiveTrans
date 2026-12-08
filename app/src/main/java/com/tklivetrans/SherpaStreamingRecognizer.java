@@ -36,10 +36,9 @@ public final class SherpaStreamingRecognizer implements AutoCloseable {
         OnlineRecognizerConfig config = new OnlineRecognizerConfig();
         config.setModelConfig(model);
         config.setEnableEndpoint(true);
-        // Modified beam search considers multiple token paths and can improve accuracy over greedy search.
-        // A small beam keeps CPU use reasonable on mid-range Android devices.
-        config.setDecodingMethod("modified_beam_search");
-        config.setMaxActivePaths(4);
+        // Greedy decoding is substantially lighter on older mobile CPUs.
+        // Beam search increased subtitle latency on mid-range devices.
+        config.setDecodingMethod("greedy_search");
 
         // null AssetManager tells sherpa-onnx to load the model from absolute app-private file paths.
         recognizer = new OnlineRecognizer(null, config);
@@ -53,11 +52,6 @@ public final class SherpaStreamingRecognizer implements AutoCloseable {
         stream.acceptWaveform(samples, 16000);
         while (recognizer.isReady(stream)) recognizer.decode(stream);
         boolean endpoint = recognizer.isEndpoint(stream);
-        if (endpoint) {
-            // Flush the final acoustic frames before reading the completed utterance.
-            stream.acceptWaveform(new float[12800], 16000);
-            while (recognizer.isReady(stream)) recognizer.decode(stream);
-        }
         OnlineRecognizerResult result = recognizer.getResult(stream);
         String text = result == null ? "" : result.getText();
         if (endpoint) recognizer.reset(stream);
