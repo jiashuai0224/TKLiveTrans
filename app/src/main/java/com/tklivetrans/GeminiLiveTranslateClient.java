@@ -279,6 +279,12 @@ public final class GeminiLiveTranslateClient {
                         remaining = interim;
                     }
                     interimOriginal = remaining;
+                    // Publish recognized speech immediately, before phrase splitting
+                    // removes completed pieces into the translation queue.
+                    String interimDisplay = (currentOriginal + " " + interim).trim();
+                    if (!interimDisplay.isEmpty()) {
+                        listener.onSubtitleUpdated(interimDisplay, "", false);
+                    }
                     enqueueInterimSegments();
                 }
             }
@@ -294,7 +300,13 @@ public final class GeminiLiveTranslateClient {
                     String remaining = stripCommittedPrefix(chunk);
                     if (remaining == null) remaining = chunk;
                     if (!remaining.isEmpty()) {
-                        currentOriginal = (currentOriginal + " " + remaining).trim();
+                        String recognizedDisplay = (currentOriginal + " " + remaining).trim();
+                        if (!recognizedDisplay.isEmpty()) {
+                            // Show the finalized recognition immediately; do not wait
+                            // for Google Translate to finish the segment.
+                            listener.onSubtitleUpdated(recognizedDisplay, "", false);
+                        }
+                        currentOriginal = recognizedDisplay;
                         enqueueCompletedSegments(false);
                     }
                     interimOriginal = "";
