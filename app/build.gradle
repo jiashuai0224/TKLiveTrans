@@ -21,6 +21,12 @@ android {
         }
     }
 
+    // This app is distributed as a sideloaded APK, not through Google Play.
+    // Keep targetSdk 32 for compatibility and disable only the expired-target lint check.
+    lint {
+        disable 'ExpiredTargetSdkVersion'
+    }
+
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
