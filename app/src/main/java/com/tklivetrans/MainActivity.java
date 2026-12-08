@@ -181,7 +181,8 @@ public final class MainActivity extends Activity {
     private void refreshModelPathLabel(){
         if(modelPathText==null)return;
         java.io.File dir=SherpaModelManager.getModelRoot(this);
-        String key=getSharedPreferences("recognition",MODE_PRIVATE).getString("model","zh_en");\n        String note="压缩包下载目录：\n"+SherpaModelManager.getArchiveDisplayPath(key)+"\n\n模型文件加载目录：\n"+dir.getAbsolutePath();
+        String key=getSharedPreferences("recognition",MODE_PRIVATE).getString("model","zh_en");
+        String note="压缩包下载目录：\n"+SherpaModelManager.getArchiveDisplayPath(key)+"\n\n模型文件加载目录：\n"+dir.getAbsolutePath();
         if(!dir.exists())note+="\n（首次导入时自动创建）";
         modelPathText.setText(note);
     }
