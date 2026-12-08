@@ -91,6 +91,10 @@ public final class GeminiLiveTranslateClient {
         translationExecutor.shutdownNow();
     }
 
+    public boolean isSetupComplete() {
+        return isRunning.get() && isSetupComplete.get();
+    }
+
     public void sendPcmChunk(byte[] pcmBytes, int length) {
         if (!isRunning.get() || !isSetupComplete.get()) return;
         if (sessionStartMs > 0 && (System.currentTimeMillis() - sessionStartMs) > SESSION_REFRESH_INTERVAL_MS) {
@@ -162,12 +166,20 @@ public final class GeminiLiveTranslateClient {
             @Override
             public void onClosing(WebSocket ws, int code, String reason) {
                 isSetupComplete.set(false);
+                listener.onError("Gemini WebSocket 正在关闭：" + code + " · " + reason);
+            }
+
+            @Override
+            public void onClosed(WebSocket ws, int code, String reason) {
+                isSetupComplete.set(false);
+                if (isRunning.get()) listener.onError("Gemini WebSocket 已关闭：" + code + " · " + reason);
             }
 
             @Override
             public void onFailure(WebSocket ws, Throwable t, Response response) {
                 isSetupComplete.set(false);
                 String msg = (t != null && t.getMessage() != null) ? t.getMessage() : "网络或代理异常";
+                if (response != null) msg += " · HTTP " + response.code();
                 listener.onError("连接中断: " + msg);
                 if (isRunning.get()) {
                     new Thread(() -> {
@@ -206,6 +218,14 @@ public final class GeminiLiveTranslateClient {
     private synchronized void handleServerMessage(String jsonText) {
         try {
             JSONObject root = new JSONObject(jsonText);
+            JSONObject protocolError = root.optJSONObject("error");
+            if (protocolError != null) {
+                String errorMessage = protocolError.optString("message", protocolError.toString());
+                int errorCode = protocolError.optInt("code", -1);
+                isSetupComplete.set(false);
+                listener.onError("Gemini API 返回错误 " + errorCode + "：" + errorMessage);
+                return;
+            }
             if (root.has("setupComplete")) {
                 isSetupComplete.set(true);
                 listener.onStatusChanged("Gemini Live 实时听写已就绪，正在按语义分段翻译");
