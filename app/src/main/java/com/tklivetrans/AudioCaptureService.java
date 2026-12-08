@@ -231,6 +231,13 @@ public final class AudioCaptureService extends Service {
                     }
 
                     @Override
+                    public void onLiveSubtitleFiltered(String remainingText) {
+                        if (generation == roomGeneration.get() && roomActive) {
+                            publishFilteredLiveText(remainingText, generation);
+                        }
+                    }
+
+                    @Override
                     public void onStatusChanged(String msg) {
                         if (generation == roomGeneration.get() && roomActive) {
                             status("Gemini Live 运行中", msg, 0);
@@ -347,6 +354,21 @@ public final class AudioCaptureService extends Service {
                 .putString("last_translation", displayTranslation)
                 .putString("live_original", safeOriginal)
                 .putString("live_translation", displayTranslation)
+                .putLong("revision", prefs.getLong("revision", 0L) + 1L)
+                .apply();
+    }
+
+    private synchronized void publishFilteredLiveText(String remainingText, long generation) {
+        if (generation != roomGeneration.get() || !roomActive) return;
+        SharedPreferences prefs = getSharedPreferences("transcript", MODE_PRIVATE);
+        String safe = remainingText == null ? "" : remainingText.trim();
+        prefs.edit()
+                .putString("text", safe)
+                .putString("last_text", safe)
+                .putString("translated", "")
+                .putString("last_translation", "")
+                .putString("live_original", safe)
+                .putString("live_translation", "")
                 .putLong("revision", prefs.getLong("revision", 0L) + 1L)
                 .apply();
     }
