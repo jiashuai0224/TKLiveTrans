@@ -1,146 +1,222 @@
 package com.tklivetrans;
 
-import android.app.*;
-import android.content.*;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.Service;
+import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.os.*;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
 import android.provider.Settings;
-import android.view.*;
-import android.widget.*;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 
 public final class FloatingSubtitleService extends Service {
-    public static final String ACTION_SHOW="com.tklivetrans.FLOAT_SHOW";
-    public static final String ACTION_HIDE="com.tklivetrans.FLOAT_HIDE";
+    public static final String ACTION_SHOW = "com.tklivetrans.FLOAT_SHOW";
+    public static final String ACTION_HIDE = "com.tklivetrans.FLOAT_HIDE";
+
+    private static final String CHANNEL_ID = "tklivetrans_float";
+    private static final int NOTIF_ID = 4301;
+
     private WindowManager wm;
-    private View root;
-    private TextView originalView, translatedView;
     private WindowManager.LayoutParams params;
-    private final Handler handler=new Handler(Looper.getMainLooper());
-    private float downX,downY;
-    private int startX,startY;
-    private boolean showOriginal=false;
-    private long readyUntil=0;
-    private int dp(float value){return (int)(value*getResources().getDisplayMetrics().density+0.5f);}
-    private int originalColor=Color.WHITE, translatedColor=Color.WHITE;
-    private float originalSize=16f, translatedSize=21f;
-    private final Runnable updater=new Runnable(){@Override public void run(){
-        if(root!=null){
-            var p=getSharedPreferences("transcript",MODE_PRIVATE);
-            String src=p.getString("last_text","");
-            String zh=p.getString("last_translation","");
-            var s=getSharedPreferences("subtitle_settings",MODE_PRIVATE);
-            showOriginal=s.getBoolean("show_original",false);
-            originalColor=s.getInt("original_color",Color.WHITE);
-            translatedColor=s.getInt("translated_color",Color.WHITE);
-            originalSize=s.getInt("original_size",16);
-            translatedSize=s.getInt("translated_size",21);
-            originalView.setText(src);
-            translatedView.setText(zh);
-            boolean hasSubtitle=(!src.isEmpty()&&showOriginal)||!zh.isEmpty();
-            if(hasSubtitle){
-                originalView.setVisibility(showOriginal&&!src.isEmpty()?View.VISIBLE:View.GONE);
-                translatedView.setVisibility(zh.isEmpty()?View.GONE:View.VISIBLE);
-            }else if(android.os.SystemClock.uptimeMillis()<readyUntil){
-                originalView.setVisibility(View.GONE);
-                translatedView.setText("字幕窗口已就绪");
-                translatedView.setVisibility(View.VISIBLE);
-            }else{
-                originalView.setVisibility(View.GONE);
-                translatedView.setVisibility(View.GONE);
-            }
-            applyStyle();
-            root.requestLayout();
-            if(root.getLayoutParams()!=null){
-                try{wm.updateViewLayout(root,root.getLayoutParams());}catch(Exception ignored){}
+    private LinearLayout container;
+    private TextView originalView;
+    private TextView translatedView;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+
+    private float downX, downY;
+    private int startX, startY;
+
+    private final Runnable updater = new Runnable() {
+        @Override
+        public void run() {
+            if (container != null) {
+                applyStyle();
+                SharedPreferences sp = getSharedPreferences("transcript", MODE_PRIVATE);
+                String orig = sp.getString("last_text", "");
+                String trans = sp.getString("last_translation", "");
+                if (!orig.isEmpty()) originalView.setText(orig);
+                if (!trans.isEmpty()) translatedView.setText(trans);
+                handler.postDelayed(this, 120);
             }
         }
-        handler.postDelayed(this,350);
-    }};
-    private void recordState(String state,String detail){
-        getSharedPreferences("status",MODE_PRIVATE).edit()
-                .putString("floating_service",state)
-                .putString("floating_detail",detail==null?"":detail)
-                .putLong("floating_time",System.currentTimeMillis()).apply();
+    };
+
+    private int dp(float value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
     }
-    @Override public void onCreate(){
+
+    private void recordState(String state, String detail) {
+        getSharedPreferences("status", MODE_PRIVATE).edit()
+                .putString("floating_service", state)
+                .putString("floating_detail", detail)
+                .putLong("floating_time", System.currentTimeMillis())
+                .apply();
+    }
+
+    @Override
+    public void onCreate() {
         super.onCreate();
-        recordState("服务已创建","正在初始化悬浮字幕服务");
-        wm=(WindowManager)getSystemService(WINDOW_SERVICE);
+        wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         createNotification();
     }
-    @Override public int onStartCommand(Intent intent,int flags,int id){
-        String action=intent==null?"<null>":String.valueOf(intent.getAction());
-        recordState("收到启动命令","action="+action);
-        if(intent!=null&&ACTION_HIDE.equals(intent.getAction())){
-            removePanel();recordState("已隐藏","用户关闭了悬浮字幕");stopSelf();return START_NOT_STICKY;
-        }
-        if(!Settings.canDrawOverlays(this)){
-            recordState("启动失败","Android 未授予显示在其他应用上层权限");
-            stopSelf();return START_NOT_STICKY;
-        }
-        try{
-            startForeground(4301,notification());
-            recordState("前台服务已启动","正在创建悬浮窗口");
-            showPanel();
-        }catch(Exception e){
-            recordState("启动异常",e.getClass().getSimpleName()+": "+String.valueOf(e.getMessage()));
-            try{stopForeground(true);}catch(Exception ignored){}
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int id) {
+        if (intent != null && ACTION_HIDE.equals(intent.getAction())) {
+            removePanel();
+            recordState("hidden", "已隐藏悬浮字幕");
             stopSelf();
             return START_NOT_STICKY;
         }
+        startForeground(NOTIF_ID, notification());
+        if (Settings.canDrawOverlays(this)) {
+            showPanel();
+            recordState("showing", "悬浮字幕运行中");
+        } else {
+            recordState("no_permission", "未授予悬浮窗权限");
+        }
         return START_STICKY;
     }
-    private void createNotification(){if(Build.VERSION.SDK_INT>=26){NotificationManager nm=getSystemService(NotificationManager.class);nm.createNotificationChannel(new NotificationChannel("subtitle","TKLiveTrans 悬浮字幕",NotificationManager.IMPORTANCE_LOW));}}
-    private Notification notification(){Notification.Builder b=Build.VERSION.SDK_INT>=26?new Notification.Builder(this,"subtitle"):new Notification.Builder(this);return b.setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("TKLiveTrans").setContentText("透明悬浮字幕正在运行").setOngoing(true).build();}
-    private void showPanel(){
-        if(root!=null)return;
-        readyUntil=android.os.SystemClock.uptimeMillis()+3500;
-        LinearLayout container=new LinearLayout(this);container.setOrientation(LinearLayout.VERTICAL);container.setGravity(Gravity.CENTER);
-        container.setPadding(dp(12),dp(7),dp(12),dp(7));
-        // Keep a stable touch target even when both subtitle TextViews are GONE.
-        container.setMinimumWidth(dp(220));
-        container.setMinimumHeight(dp(44));
-        GradientDrawable panelBg=new GradientDrawable();
-        panelBg.setColor(0x99000000);panelBg.setCornerRadius(dp(10));
-        container.setBackground(panelBg);
-        LinearLayout captions=new LinearLayout(this);captions.setOrientation(LinearLayout.VERTICAL);captions.setGravity(Gravity.CENTER);
-        originalView=new TextView(this);originalView.setTextColor(originalColor);originalView.setTextSize(originalSize);originalView.setGravity(Gravity.CENTER);originalView.setTypeface(Typeface.DEFAULT,Typeface.BOLD);originalView.setShadowLayer(4f,1f,2f,Color.BLACK);originalView.setMaxLines(3);
-        translatedView=new TextView(this);translatedView.setText("字幕窗口已就绪");translatedView.setTextColor(translatedColor);translatedView.setTextSize(translatedSize);translatedView.setGravity(Gravity.CENTER);translatedView.setTypeface(Typeface.DEFAULT,Typeface.BOLD);translatedView.setShadowLayer(4f,1f,2f,Color.BLACK);translatedView.setMaxLines(3);
-        captions.addView(originalView,new LinearLayout.LayoutParams(-1,-2));captions.addView(translatedView,new LinearLayout.LayoutParams(-1,-2));container.addView(captions,new LinearLayout.LayoutParams(-1,-2));
-        // Attach drag handling to the outer panel, not the text container.
-        // The text container can collapse to zero height when no subtitle is available.
-        container.setOnTouchListener(this::dragTouch);
-        int type=Build.VERSION.SDK_INT>=26?WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY:WindowManager.LayoutParams.TYPE_PHONE;
-        params=new WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT,WindowManager.LayoutParams.WRAP_CONTENT,type,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,PixelFormat.TRANSLUCENT);
-        params.gravity=Gravity.TOP|Gravity.CENTER_HORIZONTAL;params.x=0;params.y=dp(110);
-        try{
-            wm.addView(container,params);
-            root=container;
-            recordState("悬浮窗口已创建","WindowManager.addView 成功；窗口已显示");
-            handler.post(updater);
-        }catch(Exception e){
-            root=null;
-            recordState("窗口创建失败",e.getClass().getSimpleName()+": "+String.valueOf(e.getMessage()));
-            try{stopForeground(true);}catch(Exception ignored){}
-            stopSelf();
+
+    private void createNotification() {
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        if (nm != null) {
+            nm.createNotificationChannel(new NotificationChannel(CHANNEL_ID, "悬浮字幕服务", NotificationManager.IMPORTANCE_LOW));
         }
     }
-    private boolean dragTouch(View v,MotionEvent e){
-        switch(e.getAction()){
-            case MotionEvent.ACTION_DOWN:downX=e.getRawX();downY=e.getRawY();startX=params.x;startY=params.y;return true;
-            case MotionEvent.ACTION_MOVE:params.x=startX+(int)(e.getRawX()-downX);params.y=startY+(int)(e.getRawY()-downY);try{wm.updateViewLayout(root,params);}catch(Exception ignored){}return true;
-            case MotionEvent.ACTION_UP:return true;
-        }return true;
+
+    private Notification notification() {
+        return new Notification.Builder(this, CHANNEL_ID)
+                .setContentTitle("TKLiveTrans 悬浮字幕")
+                .setContentText("正在显示实时翻译字幕")
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setOngoing(true)
+                .build();
     }
-    private void applyStyle(){originalView.setTextColor(originalColor);translatedView.setTextColor(translatedColor);originalView.setTextSize(originalSize);translatedView.setTextSize(translatedSize);}
-    private void removePanel(){handler.removeCallbacks(updater);if(root!=null){try{wm.removeView(root);}catch(Exception ignored){}root=null;originalView=null;translatedView=null;}try{stopForeground(true);}catch(Exception ignored){}}
-    @Override public void onDestroy(){
+
+    private void showPanel() {
+        if (container != null || wm == null) return;
+
+        container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setGravity(Gravity.CENTER_HORIZONTAL);
+        container.setMinimumWidth(dp(230));
+        container.setMinimumHeight(dp(48));
+        container.setPadding(dp(14), dp(8), dp(14), dp(10));
+
+        GradientDrawable panelBg = new GradientDrawable();
+        panelBg.setColor(0xCC0B0F1A);
+        panelBg.setCornerRadius(dp(14));
+        panelBg.setStroke(dp(1), 0x33FFFFFF);
+        container.setBackground(panelBg);
+
+        View dragHandle = new View(this);
+        GradientDrawable handleBg = new GradientDrawable();
+        handleBg.setColor(0x55FFFFFF);
+        handleBg.setCornerRadius(dp(99));
+        dragHandle.setBackground(handleBg);
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(dp(34), dp(3));
+        hlp.bottomMargin = dp(6);
+        container.addView(dragHandle, hlp);
+
+        originalView = new TextView(this);
+        originalView.setGravity(Gravity.CENTER_HORIZONTAL);
+        originalView.setShadowLayer(4f, 0f, 1.5f, 0xCC000000);
+        originalView.setMaxWidth(dp(320));
+        container.addView(originalView);
+
+        translatedView = new TextView(this);
+        translatedView.setGravity(Gravity.CENTER_HORIZONTAL);
+        translatedView.setTypeface(Typeface.DEFAULT_BOLD);
+        translatedView.setShadowLayer(5f, 0f, 2f, 0xDD000000);
+        translatedView.setMaxWidth(dp(320));
+        translatedView.setText("字幕窗口已就绪");
+        container.addView(translatedView);
+
+        applyStyle();
+        container.setOnTouchListener(this::dragTouch);
+
+        int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                : WindowManager.LayoutParams.TYPE_PHONE;
+
+        params = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                type,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT);
+        params.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+        params.y = dp(110);
+
+        wm.addView(container, params);
+        handler.removeCallbacks(updater);
+        handler.post(updater);
+    }
+
+    private boolean dragTouch(View v, MotionEvent e) {
+        if (params == null || wm == null) return false;
+        switch (e.getAction()) {
+            case MotionEvent.ACTION_DOWN:
+                downX = e.getRawX();
+                downY = e.getRawY();
+                startX = params.x;
+                startY = params.y;
+                return true;
+            case MotionEvent.ACTION_MOVE:
+                params.x = startX + Math.round(e.getRawX() - downX);
+                params.y = startY + Math.round(e.getRawY() - downY);
+                wm.updateViewLayout(container, params);
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private void applyStyle() {
+        SharedPreferences sp = getSharedPreferences("subtitle_settings", MODE_PRIVATE);
+        boolean showOrig = sp.getBoolean("show_original", false);
+        int origColor = sp.getInt("original_color", Color.WHITE);
+        int transColor = sp.getInt("translated_color", Color.WHITE);
+        int origSize = sp.getInt("original_size", 15);
+        int transSize = sp.getInt("translated_size", 20);
+
+        originalView.setVisibility(showOrig ? View.VISIBLE : View.GONE);
+        originalView.setTextColor(origColor);
+        originalView.setTextSize(origSize);
+        translatedView.setTextColor(transColor);
+        translatedView.setTextSize(transSize);
+    }
+
+    private void removePanel() {
+        handler.removeCallbacks(updater);
+        if (container != null && wm != null) {
+            try { wm.removeView(container); } catch (Exception ignored) {}
+            container = null;
+        }
+    }
+
+    @Override
+    public void onDestroy() {
         removePanel();
-        recordState("服务已停止","悬浮字幕服务已结束");
         super.onDestroy();
     }
-    @Override public IBinder onBind(Intent i){return null;}
+
+    @Override
+    public IBinder onBind(Intent i) {
+        return null;
+    }
 }
