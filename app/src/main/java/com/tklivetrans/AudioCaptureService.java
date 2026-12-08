@@ -6,6 +6,7 @@ import android.app.NotificationManager;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
@@ -17,6 +18,10 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.util.concurrent.atomic.AtomicLong;
 
 public final class AudioCaptureService extends Service {
@@ -33,6 +38,7 @@ public final class AudioCaptureService extends Service {
     private static final int CHUNK_BYTES_100MS = 3200;
     private static final double SILENCE_RMS_THRESHOLD = 0.008;
     private static final int MAX_SILENT_CHUNKS = 12;
+    private static final int MAX_HISTORY_ITEMS = 80;
 
     private volatile boolean running;
     private MediaProjection projection;
@@ -91,6 +97,10 @@ public final class AudioCaptureService extends Service {
                 .putString("last_text", "")
                 .putString("translated", "")
                 .putString("last_translation", "")
+                .putString("history_json", "[]")
+                .putString("live_original", "")
+                .putString("live_translation", "")
+                .putLong("revision", 0L)
                 .apply();
 
         MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
@@ -211,7 +221,7 @@ public final class AudioCaptureService extends Service {
                     @Override
                     public void onSubtitleUpdated(String originalText, String translatedText, boolean isFinal) {
                         if (generation == roomGeneration.get() && roomActive) {
-                            publishTranscript(originalText, translatedText, generation);
+                            publishTranscript(originalText, translatedText, isFinal, generation);
                         }
                     }
 
@@ -254,17 +264,53 @@ public final class AudioCaptureService extends Service {
                 .putString("last_text", "")
                 .putString("translated", "")
                 .putString("last_translation", "")
+                .putString("history_json", "[]")
+                .putString("live_original", "")
+                .putString("live_translation", "")
+                .putLong("revision", 0L)
                 .apply();
     }
 
-    private void publishTranscript(String originalText, String translatedText, long generation) {
+    private synchronized void publishTranscript(String originalText, String translatedText,
+                                                boolean isFinal, long generation) {
         if (generation != roomGeneration.get() || !roomActive) return;
-        getSharedPreferences("transcript", MODE_PRIVATE).edit()
+        SharedPreferences prefs = getSharedPreferences("transcript", MODE_PRIVATE);
+        SharedPreferences.Editor editor = prefs.edit()
                 .putString("text", originalText)
                 .putString("last_text", originalText)
                 .putString("translated", translatedText)
                 .putString("last_translation", translatedText)
-                .apply();
+                .putLong("revision", prefs.getLong("revision", 0L) + 1L);
+
+        if (isFinal) {
+            JSONArray history;
+            try {
+                history = new JSONArray(prefs.getString("history_json", "[]"));
+            } catch (Exception e) {
+                history = new JSONArray();
+            }
+            if (originalText != null && !originalText.trim().isEmpty()) {
+                JSONObject item = new JSONObject();
+                try {
+                    item.put("original", originalText.trim());
+                    item.put("translated", translatedText == null ? "" : translatedText.trim());
+                    item.put("time", System.currentTimeMillis());
+                    history.put(item);
+                } catch (Exception ignored) {}
+            }
+            JSONArray trimmed = new JSONArray();
+            int start = Math.max(0, history.length() - MAX_HISTORY_ITEMS);
+            for (int i = start; i < history.length(); i++) {
+                trimmed.put(history.opt(i));
+            }
+            editor.putString("history_json", trimmed.toString())
+                    .putString("live_original", "")
+                    .putString("live_translation", "");
+        } else {
+            editor.putString("live_original", originalText == null ? "" : originalText)
+                    .putString("live_translation", translatedText == null ? "" : translatedText);
+        }
+        editor.apply();
     }
 
     private static double calculateRmsPcm16(byte[] pcm, int len) {
