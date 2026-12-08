@@ -225,7 +225,13 @@ public final class GeminiLiveTranslateClient {
             }
 
             boolean turnComplete = serverContent.optBoolean("turnComplete", false);
-            if (turnComplete) enqueueCompletedSegments(true);
+            if (turnComplete) {
+                if (!interimOriginal.trim().isEmpty()) {
+                    currentOriginal = (currentOriginal + " " + interimOriginal).trim();
+                    interimOriginal = "";
+                }
+                enqueueCompletedSegments(true);
+            }
 
             String live = (currentOriginal + " " + interimOriginal).trim();
             if (!live.isEmpty()) {
