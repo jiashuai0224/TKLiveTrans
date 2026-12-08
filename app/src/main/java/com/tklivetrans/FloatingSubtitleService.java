@@ -305,6 +305,9 @@ public final class FloatingSubtitleService extends Service {
         panelBackground.setStroke(dp(1), stroke);
         container.setBackground(panelBackground);
         if (liveView != null) liveView.setTextColor(!hasRecognized ? 0xFF087F76 : Color.rgb(98, 217, 197));
+        // The resize grip follows the panel border exactly: visible before the
+        // first transcript and whenever a hidden panel is temporarily revealed.
+        updateResizeHandleVisibility();
     }
 
     private boolean resizeTouch(View v, MotionEvent e) {
@@ -369,13 +372,8 @@ public final class FloatingSubtitleService extends Service {
 
     private void updateResizeHandleVisibility() {
         if (resizeHandle == null) return;
-        String audioStatus = getSharedPreferences("audio", MODE_PRIVATE)
-                .getString("status", "已停止");
-        boolean capturing = "连接中".equals(audioStatus)
-                || "正在实时同传".equals(audioStatus)
-                || "Gemini Live 运行中".equals(audioStatus)
-                || "切换直播间".equals(audioStatus);
-        resizeHandle.setVisibility(capturing ? View.GONE : View.VISIBLE);
+        boolean borderVisible = !hasRecognized || touchRevealed;
+        resizeHandle.setVisibility(borderVisible ? View.VISIBLE : View.GONE);
     }
 
     private void applyStyle() {
