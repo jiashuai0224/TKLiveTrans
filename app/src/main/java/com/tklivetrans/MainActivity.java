@@ -93,6 +93,24 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams downloadHintParams=match();downloadHintParams.topMargin=dp(6);keyCard.addView(downloadHint,downloadHintParams);
         modelPathText=label("",11,MUTED,false);
         LinearLayout.LayoutParams modelPathParams=match();modelPathParams.topMargin=dp(7);keyCard.addView(modelPathText,modelPathParams);
+        Button downloadModel=actionButton("下载所选模型压缩包",true);
+        LinearLayout.LayoutParams downloadModelParams=match();downloadModelParams.topMargin=dp(10);keyCard.addView(downloadModel,downloadModelParams);
+        downloadModel.setOnClickListener(v->{
+            saveTranslationSettings();
+            String key=getSharedPreferences("recognition",MODE_PRIVATE).getString("model","zh_en");
+            downloadModel.setEnabled(false);
+            setMessage("正在准备模型压缩包…");
+            new Thread(()->{
+                try{
+                    SherpaModelManager.ensureInstalled(this,key,message->runOnUiThread(()->setMessage(message)));
+                }catch(Exception e){
+                    String message=e.getMessage()==null?"模型下载或准备失败":e.getMessage();
+                    runOnUiThread(()->setMessage(message));
+                }finally{
+                    runOnUiThread(()->downloadModel.setEnabled(true));
+                }
+            },"TKLT-Model-Download").start();
+        });
         Button importModel=actionButton("从手机解压目录导入模型",false);
         LinearLayout.LayoutParams importModelParams=match();importModelParams.topMargin=dp(10);keyCard.addView(importModel,importModelParams);
         importModel.setOnClickListener(v->{
