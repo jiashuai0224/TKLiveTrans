@@ -115,7 +115,7 @@ public final class AudioCaptureService extends Service {
             SileroVadModelConfig silero = new SileroVadModelConfig(
                     files.vad.getAbsolutePath(), 0.60f, 0.35f, 0.60f, VAD_WINDOW, 5.0f);
             VadModelConfig vadConfig = new VadModelConfig(
-                    silero, new com.k2fsa.sherpa.onnx.TenVadModelConfig(),
+                    silero, new com.k2fsa.sherpa.onnx.TenVadModelConfig("", 0.5f, 0.25f, 0.25f, 256, 5.0f),
                     SAMPLE_RATE, 1, "cpu", false);
             speechVad = new Vad(null, vadConfig);
 
