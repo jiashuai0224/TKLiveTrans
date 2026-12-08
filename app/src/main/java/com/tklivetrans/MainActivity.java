@@ -294,7 +294,9 @@ public final class MainActivity extends Activity {
                 .putInt("original_size", originalSizeSetting.getProgress() + 12)
                 .apply();
         updatePreview();
-        startService(new Intent(this, FloatingSubtitleService.class).setAction(FloatingSubtitleService.ACTION_APPLY_STYLE));
+        if ("showing".equals(getSharedPreferences("status", MODE_PRIVATE).getString("floating_service", ""))) {
+            startService(new Intent(this, FloatingSubtitleService.class).setAction(FloatingSubtitleService.ACTION_APPLY_STYLE));
+        }
         setMessage("字幕样式已保存并立即应用");
     }
 
