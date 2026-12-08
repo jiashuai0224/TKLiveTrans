@@ -101,6 +101,9 @@ public final class AudioCaptureService extends Service {
                     message -> status("本地模型准备中", message, 0));
             if (!running) return;
             localRecognizer = new SherpaStreamingRecognizer(files);
+            // Delete the downloaded archive only after Sherpa has successfully initialized.
+            SherpaModelManager.deleteArchiveAfterSuccessfulLoad(this, modelKey,
+                    message -> status("模型清理", message, 0));
 
             AudioFormat format = new AudioFormat.Builder()
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
