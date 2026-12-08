@@ -25,7 +25,7 @@ public final class MainActivity extends Activity {
     private static final int TEXT=0xFFF3F6FC, MUTED=0xFF9EABC2, ACCENT=0xFF54E0C1, BLUE=0xFF6E9CFF;
     private static final String[] COLOR_NAMES={"白色","黄色","青色","绿色","橙色","粉色","红色"};
     private static final int[] COLOR_VALUES={0xFFFFFFFF,0xFFFFFF00,0xFF00FFFF,0xFF7CFC00,0xFFFF8C00,0xFFFF69B4,0xFFFF5555};
-    private TextView status,audioStatus,transcript,moduleStatus,versionStatus;
+    private TextView status,audioStatus,transcript,moduleStatus,versionStatus,operationStatus;
     private EditText testText;
     private Spinner asrLanguageSetting,modelStorageSetting,modelDownloadSetting;
     private TextView modelPathText;
@@ -161,7 +161,8 @@ public final class MainActivity extends Activity {
         LinearLayout testCard=card(root);
         testText=new EditText(this);testText.setText("안녕하세요. 오늘 방송에 와 주셔서 감사합니다.");testText.setTextColor(TEXT);testText.setHintTextColor(MUTED);testText.setTextSize(14);testText.setMinLines(2);testText.setPadding(dp(14),dp(12),dp(14),dp(12));testText.setBackground(round(CARD_ALT,CARD_ALT,12));testCard.addView(testText,match());
         Button test=actionButton("测试文本翻译",false);test.setOnClickListener(v->testTranslation());LinearLayout.LayoutParams testp=match();testp.topMargin=dp(8);testCard.addView(test,testp);
-        audioStatus=label("等待启动…",13,ACCENT,false);audioStatus.setPadding(0,dp(14),0,dp(4));testCard.addView(audioStatus);
+        audioStatus=label("识别状态：尚未开始",13,ACCENT,false);audioStatus.setPadding(0,dp(14),0,dp(4));testCard.addView(audioStatus);
+        operationStatus=label("操作提示：就绪",11,MUTED,false);operationStatus.setPadding(0,dp(6),0,dp(4));testCard.addView(operationStatus);
         transcript=label("识别原文：等待主播讲话…\n\n中文翻译：等待翻译…",13,TEXT,false);transcript.setPadding(0,dp(10),0,dp(10));testCard.addView(transcript);
         status=label("运行诊断：尚未收到事件",11,MUTED,false);testCard.addView(status);
         Button refresh=actionButton("刷新运行状态",false);refresh.setOnClickListener(v->updateStatus());testCard.addView(refresh,match());
@@ -220,7 +221,7 @@ public final class MainActivity extends Activity {
     private Button actionButton(String text,boolean primary){Button b=new Button(this);b.setText(text);b.setTextSize(14);b.setAllCaps(false);b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);b.setTextColor(primary?BG:TEXT);b.setBackground(round(primary?ACCENT:CARD_ALT,primary?ACCENT:0xFF30405A,14));b.setPadding(dp(12),dp(8),dp(12),dp(8));return b;}
     private Spinner colorSpinner(){Spinner s=new Spinner(this);ArrayAdapter<String>a=new ArrayAdapter<String>(this,android.R.layout.simple_spinner_item,COLOR_NAMES);a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);s.setAdapter(a);return s;}
     private SeekBar sizeSeek(){SeekBar s=new SeekBar(this);s.setMax(22);if(Build.VERSION.SDK_INT>=21)s.setProgressTintList(android.content.res.ColorStateList.valueOf(ACCENT));return s;}
-    private void setMessage(String s){if(audioStatus!=null)audioStatus.setText(s);}
+    private void setMessage(String s){if(operationStatus!=null)operationStatus.setText("操作提示："+s);}
     private void loadSubtitleSettings(){if(showOriginalSetting==null)return;var p=getSharedPreferences("subtitle_settings",MODE_PRIVATE);showOriginalSetting.setChecked(p.getBoolean("show_original",false));translatedColorSetting.setSelection(Math.max(0,colorIndex(p.getInt("translated_color",Color.WHITE))));originalColorSetting.setSelection(Math.max(0,colorIndex(p.getInt("original_color",Color.WHITE))));translatedSizeSetting.setProgress(Math.max(0,Math.min(22,p.getInt("translated_size",21)-14)));originalSizeSetting.setProgress(Math.max(0,Math.min(22,p.getInt("original_size",16)-14)));}
     private int colorIndex(int color){for(int i=0;i<COLOR_VALUES.length;i++)if(COLOR_VALUES[i]==color)return i;return 0;}
     private void saveSubtitleSettings(){getSharedPreferences("subtitle_settings",MODE_PRIVATE).edit().putBoolean("show_original",showOriginalSetting.isChecked()).putInt("translated_color",COLOR_VALUES[translatedColorSetting.getSelectedItemPosition()]).putInt("original_color",COLOR_VALUES[originalColorSetting.getSelectedItemPosition()]).putInt("translated_size",translatedSizeSetting.getProgress()+14).putInt("original_size",originalSizeSetting.getProgress()+14).apply();setMessage("字幕样式已保存，悬浮字幕会自动应用。");}
