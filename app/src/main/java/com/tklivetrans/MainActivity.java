@@ -25,7 +25,7 @@ public final class MainActivity extends Activity {
     private static final int[] COLOR_VALUES={0xFFFFFFFF,0xFFFFFF00,0xFF00FFFF,0xFF7CFC00,0xFFFF8C00,0xFFFF69B4,0xFFFF5555};
     private TextView status,audioStatus,transcript,moduleStatus,versionStatus;
     private EditText testText;
-    private Spinner asrLanguageSetting,modelStorageSetting;
+    private Spinner asrLanguageSetting,modelStorageSetting,modelDownloadSetting;
     private TextView modelPathText;
     private boolean pendingShowSubtitle=false;
     private CheckBox showOriginalSetting;
@@ -64,6 +64,15 @@ public final class MainActivity extends Activity {
         storageAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         modelStorageSetting.setAdapter(storageAdapter);
         keyCard.addView(modelStorageSetting,match());
+        addLabel(keyCard,"本地模型下载源");
+        modelDownloadSetting=new Spinner(this);
+        ArrayAdapter<String> downloadAdapter=new ArrayAdapter<String>(this,android.R.layout.simple_spinner_item,
+                new String[]{"GitHub 官方源","Hugging Face 镜像源"});
+        downloadAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        modelDownloadSetting.setAdapter(downloadAdapter);
+        keyCard.addView(modelDownloadSetting,match());
+        TextView downloadHint=label("下载中断后会保留已下载部分；再次启动识别时会尝试断点续传。不同网络环境下可切换下载源。",11,MUTED,false);
+        LinearLayout.LayoutParams downloadHintParams=match();downloadHintParams.topMargin=dp(6);keyCard.addView(downloadHint,downloadHintParams);
         modelPathText=label("",11,MUTED,false);
         LinearLayout.LayoutParams modelPathParams=match();modelPathParams.topMargin=dp(7);keyCard.addView(modelPathText,modelPathParams);
         modelStorageSetting.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
@@ -173,11 +182,13 @@ public final class MainActivity extends Activity {
         getSharedPreferences("translation",MODE_PRIVATE).edit().putString("target","zh-CN").remove("provider").apply();
         if(asrLanguageSetting!=null){String model=getSharedPreferences("recognition",MODE_PRIVATE).getString("model","zh_en");asrLanguageSetting.setSelection("ko".equals(model)?1:0);}
         if(modelStorageSetting!=null){String location=getSharedPreferences("recognition",MODE_PRIVATE).getString("model_storage","internal");modelStorageSetting.setSelection("external".equals(location)?1:0);refreshModelPathLabel();}
+        if(modelDownloadSetting!=null){String source=SherpaModelManager.getDownloadSource(this);modelDownloadSetting.setSelection("huggingface".equals(source)?1:0);}
     }
     private void saveTranslationSettings(){
         getSharedPreferences("translation",MODE_PRIVATE).edit().putString("target","zh-CN").remove("provider").apply();
         if(asrLanguageSetting!=null)getSharedPreferences("recognition",MODE_PRIVATE).edit().putString("model",asrLanguageSetting.getSelectedItemPosition()==1?"ko":"zh_en").apply();
         if(modelStorageSetting!=null)getSharedPreferences("recognition",MODE_PRIVATE).edit().putString("model_storage",modelStorageSetting.getSelectedItemPosition()==1?"external":"internal").apply();
+        if(modelDownloadSetting!=null)getSharedPreferences("recognition",MODE_PRIVATE).edit().putString("model_download_source",modelDownloadSetting.getSelectedItemPosition()==1?"huggingface":"github").apply();
     }
     private void testTranslation(){String sample=testText.getText().toString().trim();if(sample.isEmpty()){setMessage("请输入测试文本");return;}setMessage("正在测试免费翻译接口…");new Thread(()->{try{String result=TranslationClient.test(this,sample);runOnUiThread(()->setMessage("翻译测试成功：\n"+result));}catch(Exception e){runOnUiThread(()->setMessage("翻译失败："+e.getMessage()));}},"TKLT-Translate-Test").start();}
     private void beginPermissionFlow(){if(Build.VERSION.SDK_INT<29){setMessage("需要 Android 10 或更高版本");return;}if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},REQUEST_RECORD_AUDIO);return;}requestProjectionConsent();}
