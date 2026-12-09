@@ -498,6 +498,7 @@ public final class FloatingSubtitleService extends Service {
             view.setText(value);
         }
         if (translated) renderedTranslationStream = value; else renderedOriginalStream = value;
+        appliedStyleKey = "";
         applyStyle();
     }
 
@@ -543,7 +544,6 @@ public final class FloatingSubtitleService extends Service {
             transcriptContent = null;
             originalsSection = null;
             translationsSection = null;
-            liveOriginalView = null;
             originalStreamView = null;
             translationStreamView = null;
             renderedOriginalStream = "";
