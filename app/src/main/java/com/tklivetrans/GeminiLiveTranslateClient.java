@@ -445,20 +445,20 @@ public final class GeminiLiveTranslateClient {
         for (int i = 0; i < text.length(); i++) {
             if ("。！？!?；;，,.".indexOf(text.charAt(i)) >= 0) return i + 1;
         }
-        if (text.length() < 34) return -1;
+        if (text.length() < 24) return -1;
 
-        int limit = Math.min(44, text.length());
+        int limit = Math.min(34, text.length());
         String[] clauses = {" and ", " but ", " because ", " so ", " which ", " when ", " while ", " that "};
         int clauseBoundary = -1;
         for (String clause : clauses) {
             int position = text.lastIndexOf(clause, limit);
-            if (position >= 22 && position > clauseBoundary) clauseBoundary = position;
+            if (position >= 14 && position > clauseBoundary) clauseBoundary = position;
         }
         if (clauseBoundary > 0) return clauseBoundary;
 
         int space = text.lastIndexOf(' ', limit);
-        if (space >= 22) return space;
-        return safeBoundary(text, Math.min(36, text.length()));
+        if (space >= 14) return space;
+        return safeBoundary(text, Math.min(28, text.length()));
     }
 
     private boolean endsAtNaturalPause(String text) {
@@ -493,10 +493,10 @@ public final class GeminiLiveTranslateClient {
         for (int i = 0; i < text.length(); i++) {
             if ("。！？!?；;，,.".indexOf(text.charAt(i)) >= 0) return i + 1;
         }
-        if (text.length() >= 58) {
-            int split = Math.min(48, text.length());
+        if (text.length() >= 44) {
+            int split = Math.min(36, text.length());
             int space = text.lastIndexOf(' ', split);
-            if (space >= 28) return space;
+            if (space >= 20) return space;
             return safeBoundary(text, split);
         }
         return flushRemainder ? text.length() : -1;
@@ -570,7 +570,7 @@ public final class GeminiLiveTranslateClient {
                 enqueueCompletedSegments(true);
                 publishLiveSnapshot();
             }
-        }, 550L, TimeUnit.MILLISECONDS);
+        }, 350L, TimeUnit.MILLISECONDS);
     }
 
     private synchronized void cancelPendingInterimFlush() {
