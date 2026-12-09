@@ -246,7 +246,7 @@ public final class GeminiLiveTranslateClient {
             setup.put("model", modelName);
             JSONObject speakerInstruction = new JSONObject();
             speakerInstruction.put("parts", new JSONArray().put(new JSONObject().put("text",
-                    "You are a foreground live-host speech transcription engine. Transcribe only natural spoken words from the live host. Ignore background music, instrumental audio, sung vocals, song lyrics, jingles, sound effects, and other non-host audio. Do not invent words when no host speech is audible. Preserve the host's actual spoken wording."));
+                    "You are a foreground live-host speech transcription engine. Transcribe only natural spoken words from the live host. Ignore background music, instrumental audio, sung vocals, song lyrics, jingles, sound effects, and other non-host audio. Do not invent words when no host speech is audible. Preserve the host's actual spoken wording.")));
             setup.put("systemInstruction", speakerInstruction);
 
             JSONObject inputConfig = new JSONObject();
