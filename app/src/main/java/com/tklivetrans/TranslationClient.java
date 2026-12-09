@@ -23,18 +23,19 @@ public final class TranslationClient {
     }
 
     /**
-     * Conservative song-lyric classifier. If the classifier request fails, callers
-     * should keep the subtitle rather than risk dropping normal speech.
+     * Conservative foreground-speech gate. Only clearly sung background-song lyrics
+     * are suppressed; host speech and ambiguous text are always retained.
      */
     public static boolean isLikelySongLyric(String apiKey, String text, String recentContext) throws Exception {
         if (apiKey == null || apiKey.trim().isEmpty() || text == null || text.trim().isEmpty()) return false;
-        String prompt = "Classify the CURRENT live-stream transcript segment. Return exactly LYRIC or SPEECH. "
-                + "LYRIC means words clearly being sung as part of background music/song. "
-                + "SPEECH means a host speaking, chatting, reacting, reading comments, or any ambiguous case. "
-                + "Be conservative: only choose LYRIC when the current segment and context strongly indicate sung song lyrics. "
-                + "Do not classify ordinary spoken sentences, even if poetic or repetitive, as lyrics.\\n"
-                + "Recent context: " + (recentContext == null ? "" : recentContext)
-                + "\\nCURRENT SEGMENT: " + text;
+        String prompt = "Classify this live-stream transcript segment. Reply with exactly one token: LYRIC or SPEECH. "
+                + "LYRIC means the words are clearly sung by background music or a song track, including repeated chorus lines. "
+                + "SPEECH means the foreground live host is naturally speaking, chatting, reacting, reading comments, or addressing viewers. "
+                + "Treat uncertain, short, poetic, repetitive, or ambiguous phrases as SPEECH. "
+                + "Do not label spoken host words as lyrics merely because music is playing underneath. "
+                + "Use the audio-source context implied by the recent segments; only return LYRIC when singing is clear.\n"
+                + "Recent host-speech context: " + (recentContext == null ? "" : recentContext)
+                + "\nCURRENT SEGMENT: " + text;
         JSONObject part = new JSONObject().put("text", prompt);
         JSONObject content = new JSONObject().put("parts", new JSONArray().put(part));
         JSONObject generation = new JSONObject().put("temperature", 0).put("maxOutputTokens", 8);
@@ -45,8 +46,9 @@ public final class TranslationClient {
                 + URLEncoder.encode(apiKey.trim(), "UTF-8"));
         HttpURLConnection connection = (HttpURLConnection) url.openConnection();
         connection.setRequestMethod("POST");
-        connection.setConnectTimeout(4500);
-        connection.setReadTimeout(4500);
+        connection.setConnectTimeout(3000);
+        connection.setReadTimeout(3000);
+        connection.setUseCaches(false);
         connection.setDoOutput(true);
         connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
         try {
@@ -65,7 +67,7 @@ public final class TranslationClient {
             JSONArray parts = responseContent == null ? null : responseContent.optJSONArray("parts");
             if (parts == null || parts.length() == 0) return false;
             String result = parts.optJSONObject(0) == null ? "" : parts.optJSONObject(0).optString("text", "");
-            return "LYRIC".equalsIgnoreCase(result.trim());
+            return result != null && result.trim().toUpperCase(java.util.Locale.ROOT).startsWith("LYRIC");
         } finally {
             connection.disconnect();
         }

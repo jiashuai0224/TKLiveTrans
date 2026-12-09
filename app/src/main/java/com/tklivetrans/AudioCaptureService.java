@@ -224,9 +224,10 @@ public final class AudioCaptureService extends Service {
                 this, activeApiKey, activeModelId, activeTargetLang,
                 new GeminiLiveTranslateClient.SubtitleListener() {
                     @Override
-                    public void onSubtitleUpdated(String originalText, String translatedText, boolean isFinal) {
+                    public void onSubtitleUpdated(String originalText, String translatedText,
+                                                  boolean isFinal, long segmentId) {
                         if (generation == roomGeneration.get() && roomActive) {
-                            publishTranscript(originalText, translatedText, isFinal, generation);
+                            publishTranscript(originalText, translatedText, isFinal, generation, segmentId);
                         }
                     }
 
@@ -279,7 +280,7 @@ public final class AudioCaptureService extends Service {
     }
 
     private synchronized void publishTranscript(String originalText, String translatedText,
-                                                boolean isFinal, long generation) {
+                                                boolean isFinal, long generation, long segmentId) {
         if (generation != roomGeneration.get() || !roomActive) return;
         SharedPreferences prefs = getSharedPreferences("transcript", MODE_PRIVATE);
         String safeOriginal = originalText == null ? "" : originalText.trim();
@@ -301,21 +302,16 @@ public final class AudioCaptureService extends Service {
                 history = new JSONArray();
             }
 
-            // Match by source alone so the first untranslated row can be completed
-            // in place when the translation callback arrives.
+            // Stable segment IDs prevent repeated short phrases or out-of-order
+            // translation callbacks from updating the wrong history row.
             boolean matched = false;
-            String sourceKey = normalizeTranscriptKey(safeOriginal);
             long now = System.currentTimeMillis();
-            for (int i = history.length() - 1, checked = 0;
-                 i >= 0 && checked < 12; i--, checked++) {
-                JSONObject prior = history.optJSONObject(i);
-                if (prior == null) continue;
-                long priorTime = prior.optLong("time", 0L);
-                if (priorTime > 0L && now - priorTime > 20_000L) break;
-                if (sourceKey.equals(normalizeTranscriptKey(prior.optString("original", "")))) {
+            if (segmentId > 0L) {
+                for (int i = history.length() - 1; i >= 0; i--) {
+                    JSONObject prior = history.optJSONObject(i);
+                    if (prior == null || prior.optLong("segment_id", -1L) != segmentId) continue;
                     matched = true;
-                    if (!displayTranslation.isEmpty()
-                            && normalizeTranscriptKey(prior.optString("translated", "")).isEmpty()) {
+                    if (!displayTranslation.isEmpty()) {
                         try {
                             prior.put("translated", displayTranslation);
                             prior.put("updated", now);
@@ -325,15 +321,48 @@ public final class AudioCaptureService extends Service {
                     }
                     break;
                 }
-            }
-            if (!matched) {
-                JSONObject item = new JSONObject();
-                try {
-                    item.put("original", safeOriginal);
-                    item.put("translated", displayTranslation);
-                    item.put("time", now);
-                    history.put(item);
-                } catch (Exception ignored) {}
+                // A source callback creates the row. A translation callback only
+                // updates it; it must never append a duplicate if the row was trimmed.
+                if (!matched && displayTranslation.isEmpty()) {
+                    JSONObject item = new JSONObject();
+                    try {
+                        item.put("segment_id", segmentId);
+                        item.put("original", safeOriginal);
+                        item.put("translated", "");
+                        item.put("time", now);
+                        history.put(item);
+                    } catch (Exception ignored) {}
+                }
+            } else {
+                // Compatibility path for callbacks from older recognizer versions.
+                String sourceKey = normalizeTranscriptKey(safeOriginal);
+                for (int i = history.length() - 1, checked = 0;
+                     i >= 0 && checked < 80; i--, checked++) {
+                    JSONObject prior = history.optJSONObject(i);
+                    if (prior == null) continue;
+                    if (sourceKey.equals(normalizeTranscriptKey(prior.optString("original", "")))
+                            && normalizeTranscriptKey(prior.optString("translated", "")).isEmpty()) {
+                        matched = true;
+                        if (!displayTranslation.isEmpty()) {
+                            try {
+                                prior.put("translated", displayTranslation);
+                                prior.put("updated", now);
+                            } catch (org.json.JSONException e) {
+                                android.util.Log.w("AudioCaptureService", "Failed to update subtitle translation", e);
+                            }
+                        }
+                        break;
+                    }
+                }
+                if (!matched) {
+                    JSONObject item = new JSONObject();
+                    try {
+                        item.put("original", safeOriginal);
+                        item.put("translated", displayTranslation);
+                        item.put("time", now);
+                        history.put(item);
+                    } catch (Exception ignored) {}
+                }
             }
 
             JSONArray trimmed = new JSONArray();
