@@ -9,10 +9,8 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -51,6 +49,7 @@ public final class GeminiLiveTranslateClient {
     private volatile WebSocket webSocket;
     private final AtomicBoolean isSetupComplete = new AtomicBoolean(false);
     private final AtomicBoolean isRunning = new AtomicBoolean(false);
+    private final AtomicBoolean reconnectScheduled = new AtomicBoolean(false);
     private volatile long sessionStartMs = 0L;
     private final AtomicLong audioChunksSent = new AtomicLong(0L);
     private final AtomicLong audioSendRejected = new AtomicLong(0L);
@@ -64,7 +63,10 @@ public final class GeminiLiveTranslateClient {
     private final ScheduledExecutorService segmentScheduler = Executors.newSingleThreadScheduledExecutor();
     private final LinkedHashMap<Long, PendingSegment> pendingSegments = new LinkedHashMap<>();
     private ScheduledFuture<?> pendingFinalFlush;
+    private ScheduledFuture<?> pendingInterimTranslation;
     private long finalFlushRevision = 0L;
+    private long interimRevision = 0L;
+    private boolean draftTranslationInFlight = false;
     private long nextSegmentId = 1L;
 
     private String currentOriginal = "";
@@ -72,7 +74,6 @@ public final class GeminiLiveTranslateClient {
     // Confirmed final transcript already committed; used to trim rolling interim display.
     private String finalCommittedPrefix = "";
     private String lastFinalTranscriptionSnapshot = "";
-    private final Set<String> translatedSegmentKeys = new LinkedHashSet<>();
 
     private static final class PendingSegment {
         final long id;
@@ -113,6 +114,7 @@ public final class GeminiLiveTranslateClient {
             ws.close(1000, "Client stopped");
         }
         cancelPendingFinalFlush();
+        cancelPendingInterimTranslation();
         pendingSegments.clear();
         translationExecutor.shutdownNow();
         segmentScheduler.shutdownNow();
@@ -163,6 +165,7 @@ public final class GeminiLiveTranslateClient {
         isSetupComplete.set(false);
         // Preserve recognized text that has not yet reached the translation queue.
         flushBufferedSpeech();
+        cancelPendingInterimTranslation();
         currentOriginal = "";
         interimOriginal = "";
         finalCommittedPrefix = "";
@@ -208,12 +211,17 @@ public final class GeminiLiveTranslateClient {
             public void onClosing(WebSocket ws, int code, String reason) {
                 isSetupComplete.set(false);
                 listener.onError("Gemini WebSocket 正在关闭：" + code + " · " + reason);
+                // Wait for onClosed before reconnecting; onClosed is the single
+                // recovery point for server-initiated graceful session termination.
             }
 
             @Override
             public void onClosed(WebSocket ws, int code, String reason) {
                 isSetupComplete.set(false);
-                if (isRunning.get()) listener.onError("Gemini WebSocket 已关闭：" + code + " · " + reason);
+                if (isRunning.get()) {
+                    listener.onError("Gemini WebSocket 已关闭：" + code + " · " + reason);
+                    scheduleReconnect(ws, "server closed websocket");
+                }
             }
 
             @Override
@@ -222,16 +230,31 @@ public final class GeminiLiveTranslateClient {
                 String msg = (t != null && t.getMessage() != null) ? t.getMessage() : "网络或代理异常";
                 if (response != null) msg += " · HTTP " + response.code();
                 listener.onError("连接中断: " + msg);
-                if (isRunning.get()) {
-                    new Thread(() -> {
-                        try {
-                            Thread.sleep(2500);
-                            if (isRunning.get()) connectInternal();
-                        } catch (InterruptedException ignored) {}
-                    }).start();
-                }
+                scheduleReconnect(ws, "websocket failure");
             }
         });
+    }
+
+    /**
+     * Recover a session when Gemini closes the socket without sending goAway.
+     * Ignore callbacks from sockets that have already been replaced by a newer session.
+     */
+    private void scheduleReconnect(WebSocket source, String reason) {
+        if (!isRunning.get() || source != webSocket) return;
+        if (!reconnectScheduled.compareAndSet(false, true)) return;
+        try {
+            segmentScheduler.schedule(() -> {
+                reconnectScheduled.set(false);
+                synchronized (GeminiLiveTranslateClient.this) {
+                    if (!isRunning.get() || source != webSocket) return;
+                    Log.w(TAG, "Reconnecting after " + reason);
+                    reconnect();
+                }
+            }, 1500L, TimeUnit.MILLISECONDS);
+        } catch (RuntimeException rejected) {
+            reconnectScheduled.set(false);
+            Log.w(TAG, "Unable to schedule websocket reconnect", rejected);
+        }
     }
 
     private void sendSetupMessage(WebSocket ws) {
@@ -310,6 +333,7 @@ public final class GeminiLiveTranslateClient {
                     // Interim hypotheses are display-only: never save, segment, or translate.
                     String visible = stripCommittedPrefix(interim);
                     interimOriginal = visible == null ? interim : visible;
+                    scheduleInterimTranslation(interimOriginal);
                 }
             }
 
@@ -325,6 +349,7 @@ public final class GeminiLiveTranslateClient {
                         currentOriginal = appendText(currentOriginal, remaining);
                         finalCommittedPrefix = appendText(finalCommittedPrefix, remaining);
                         interimOriginal = stripCommittedPrefix(interimOriginal);
+                        scheduleInterimTranslation(interimOriginal);
                     }
                     // Translate complete clauses/long segments immediately. Keep only a
                     // short confirmed tail so adjacent final updates can be combined.
@@ -337,6 +362,7 @@ public final class GeminiLiveTranslateClient {
             if (turnComplete) {
                 cancelPendingFinalFlush();
                 interimOriginal = "";
+                cancelPendingInterimTranslation();
                 enqueueCompletedSegments(true);
                 finalCommittedPrefix = "";
                 lastFinalTranscriptionSnapshot = "";
@@ -357,19 +383,30 @@ public final class GeminiLiveTranslateClient {
         String current = snapshot == null ? "" : snapshot.trim();
         if (current.isEmpty()) return "";
         String previous = lastFinalTranscriptionSnapshot == null ? "" : lastFinalTranscriptionSnapshot.trim();
-        lastFinalTranscriptionSnapshot = current;
-        if (previous.isEmpty()) return current;
+        if (previous.isEmpty()) {
+            lastFinalTranscriptionSnapshot = current;
+            return current;
+        }
 
         String prevNorm = normalizeForMatch(previous);
         String currNorm = normalizeForMatch(current);
-        if (prevNorm.isEmpty() || currNorm.isEmpty()) return current;
+        if (prevNorm.isEmpty() || currNorm.isEmpty()) {
+            lastFinalTranscriptionSnapshot = current;
+            return current;
+        }
+        // Ignore duplicate or regressive rolling snapshots without moving the baseline backward.
         if (currNorm.equals(prevNorm) || prevNorm.startsWith(currNorm)) return "";
 
         int common = 0;
         while (common < prevNorm.length() && common < currNorm.length()
                 && prevNorm.charAt(common) == currNorm.charAt(common)) common++;
         int threshold = Math.max(8, Math.round(prevNorm.length() * 0.65f));
-        if (common < threshold) return current;
+        if (common < threshold) {
+            // No meaningful overlap: Gemini supplied a new delta rather than a cumulative snapshot.
+            lastFinalTranscriptionSnapshot = current;
+            return current;
+        }
+        lastFinalTranscriptionSnapshot = current;
 
         int consumed = 0;
         int normalizedCount = 0;
@@ -386,6 +423,7 @@ public final class GeminiLiveTranslateClient {
         cancelPendingFinalFlush();
         // Never promote an unconfirmed interim hypothesis during reconnect.
         interimOriginal = "";
+        cancelPendingInterimTranslation();
         if (!currentOriginal.isEmpty()) enqueueCompletedSegments(true);
     }
 
@@ -505,15 +543,9 @@ public final class GeminiLiveTranslateClient {
     private synchronized void enqueueTranslation(String source) {
         if (source == null || source.trim().isEmpty() || !isRunning.get()) return;
         final String segment = source.trim();
-        final String key = normalizeForMatch(segment);
-        if (key.isEmpty() || translatedSegmentKeys.contains(key)) return;
-
-        translatedSegmentKeys.add(key);
-        while (translatedSegmentKeys.size() > 240) {
-            String first = translatedSegmentKeys.iterator().next();
-            translatedSegmentKeys.remove(first);
-        }
-
+        // Do not deduplicate by transcript text: a host may legitimately repeat a phrase.
+        // Rolling/cumulative Gemini snapshots are already filtered in extractNewFinalSnapshot();
+        // each accepted segment receives its own stable ID so repeated speech remains visible.
         PendingSegment pending = new PendingSegment(nextSegmentId++, segment);
         pendingSegments.put(pending.id, pending);
         // Save source immediately; translation fills this stable history row asynchronously.
@@ -563,6 +595,70 @@ public final class GeminiLiveTranslateClient {
         if (pendingFinalFlush != null) {
             pendingFinalFlush.cancel(false);
             pendingFinalFlush = null;
+        }
+    }
+
+    /** Translate a debounced interim snapshot for live preview without committing it to history. */
+    private synchronized void scheduleInterimTranslation(String source) {
+        interimRevision++;
+        final long revision = interimRevision;
+        if (pendingInterimTranslation != null) {
+            pendingInterimTranslation.cancel(false);
+            pendingInterimTranslation = null;
+        }
+        // Include the confirmed-but-not-yet-cut tail as well as the latest interim hypothesis.
+        final String snapshot = appendText(currentOriginal, source).trim();
+        if (!isRunning.get() || snapshot.length() < 2) return;
+
+        pendingInterimTranslation = segmentScheduler.schedule(() -> {
+            synchronized (GeminiLiveTranslateClient.this) {
+                if (!isRunning.get() || revision != interimRevision) return;
+                pendingInterimTranslation = null;
+                // Never build a backlog of obsolete draft requests. The in-flight request
+                // will schedule the newest snapshot when it finishes.
+                if (draftTranslationInFlight) return;
+                draftTranslationInFlight = true;
+            }
+
+            try {
+                translationExecutor.execute(() -> {
+                    String translated = null;
+                    try {
+                        translated = TranslationClient.translate(context, snapshot);
+                    } catch (Exception e) {
+                        Log.d(TAG, "Interim translation preview failed: " + e.getMessage());
+                    }
+
+                    synchronized (GeminiLiveTranslateClient.this) {
+                        draftTranslationInFlight = false;
+                        if (translated != null && !translated.trim().isEmpty()
+                                && isRunning.get()
+                                && revision == interimRevision
+                                && snapshot.equals(appendText(currentOriginal, interimOriginal))) {
+                            // isFinal=false updates only the live row; final text is saved
+                            // separately under its stable segment ID.
+                            listener.onSubtitleUpdated(snapshot, translated.trim(), false, 0L);
+                        } else if (isRunning.get()
+                                && interimOriginal != null
+                                && !interimOriginal.trim().isEmpty()) {
+                            scheduleInterimTranslation(interimOriginal);
+                        }
+                    }
+                });
+            } catch (RuntimeException rejected) {
+                synchronized (GeminiLiveTranslateClient.this) {
+                    draftTranslationInFlight = false;
+                }
+                Log.w(TAG, "Unable to queue interim translation preview", rejected);
+            }
+        }, 700L, TimeUnit.MILLISECONDS);
+    }
+
+    private synchronized void cancelPendingInterimTranslation() {
+        interimRevision++;
+        if (pendingInterimTranslation != null) {
+            pendingInterimTranslation.cancel(false);
+            pendingInterimTranslation = null;
         }
     }
 
