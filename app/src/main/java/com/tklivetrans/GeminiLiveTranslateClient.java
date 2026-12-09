@@ -63,14 +63,14 @@ public final class GeminiLiveTranslateClient {
     private final ExecutorService translationExecutor = Executors.newFixedThreadPool(3);
     private final ScheduledExecutorService segmentScheduler = Executors.newSingleThreadScheduledExecutor();
     private final LinkedHashMap<Long, PendingSegment> pendingSegments = new LinkedHashMap<>();
-    private ScheduledFuture<?> pendingInterimFlush;
-    private long interimFlushRevision = 0L;
+    private ScheduledFuture<?> pendingFinalFlush;
+    private long finalFlushRevision = 0L;
     private long nextSegmentId = 1L;
 
     private String currentOriginal = "";
     private String interimOriginal = "";
-    // Prefixes already committed from cumulative interim snapshots.
-    private String interimCommittedPrefix = "";
+    // Confirmed final transcript already committed; used to trim rolling interim display.
+    private String finalCommittedPrefix = "";
     private String lastFinalTranscriptionSnapshot = "";
     private final Set<String> translatedSegmentKeys = new LinkedHashSet<>();
 
@@ -112,7 +112,7 @@ public final class GeminiLiveTranslateClient {
         if (ws != null) {
             ws.close(1000, "Client stopped");
         }
-        cancelPendingInterimFlush();
+        cancelPendingFinalFlush();
         pendingSegments.clear();
         translationExecutor.shutdownNow();
         segmentScheduler.shutdownNow();
@@ -165,7 +165,7 @@ public final class GeminiLiveTranslateClient {
         flushBufferedSpeech();
         currentOriginal = "";
         interimOriginal = "";
-        interimCommittedPrefix = "";
+        finalCommittedPrefix = "";
         lastFinalTranscriptionSnapshot = "";
         WebSocket oldWs = this.webSocket;
         this.webSocket = null;
@@ -295,14 +295,9 @@ public final class GeminiLiveTranslateClient {
                 String interim = interimTrans.optString("text", "").trim();
                 if (!interim.isEmpty()) {
                     transcriptionEventsReceived.incrementAndGet();
-                }
-                if (!interim.isEmpty()) {
-                    // Interim transcription is a rolling hypothesis. Keep its uncommitted
-                    // tail visible, while committing phrase-sized chunks for screening.
-                    String remaining = stripCommittedPrefix(interim);
-                    interimOriginal = remaining == null ? interim : remaining;
-                    enqueueInterimSegments();
-                    scheduleInterimFlush();
+                    // Interim hypotheses are display-only: never save, segment, or translate.
+                    String visible = stripCommittedPrefix(interim);
+                    interimOriginal = visible == null ? interim : visible;
                 }
             }
 
@@ -311,31 +306,27 @@ public final class GeminiLiveTranslateClient {
                 String chunk = inputTrans.optString("text", "").trim();
                 if (!chunk.isEmpty()) {
                     transcriptionEventsReceived.incrementAndGet();
-                }
-                if (!chunk.isEmpty()) {
-                    cancelPendingInterimFlush();
+                    cancelPendingFinalFlush();
+                    // Only confirmed final transcription can enter the translation queue.
                     String remaining = extractNewFinalSnapshot(chunk);
-                    // Final transcription can repeat text already committed from an
-                    // interim snapshot. Strip that prefix before queuing the final tail.
-                    remaining = stripCommittedPrefix(remaining);
                     if (!remaining.isEmpty()) {
                         currentOriginal = appendText(currentOriginal, remaining);
+                        finalCommittedPrefix = appendText(finalCommittedPrefix, remaining);
+                        interimOriginal = stripCommittedPrefix(interimOriginal);
                     }
-                    interimOriginal = "";
-                    enqueueCompletedSegments(true);
-                    interimCommittedPrefix = "";
+                    // Translate complete clauses/long segments immediately. Keep only a
+                    // short confirmed tail so adjacent final updates can be combined.
+                    enqueueCompletedSegments(false);
+                    scheduleFinalFlush();
                 }
             }
 
             boolean turnComplete = serverContent.optBoolean("turnComplete", false);
             if (turnComplete) {
-                cancelPendingInterimFlush();
-                if (!interimOriginal.trim().isEmpty()) {
-                    currentOriginal = (currentOriginal + " " + interimOriginal).trim();
-                    interimOriginal = "";
-                }
+                cancelPendingFinalFlush();
+                interimOriginal = "";
                 enqueueCompletedSegments(true);
-                interimCommittedPrefix = "";
+                finalCommittedPrefix = "";
                 lastFinalTranscriptionSnapshot = "";
             }
 
@@ -380,16 +371,16 @@ public final class GeminiLiveTranslateClient {
 
     /** Flush buffered recognized text before timed refresh or goAway reconnect. */
     private void flushBufferedSpeech() {
-        cancelPendingInterimFlush();
-        currentOriginal = appendText(currentOriginal, interimOriginal);
+        cancelPendingFinalFlush();
+        // Never promote an unconfirmed interim hypothesis during reconnect.
         interimOriginal = "";
         if (!currentOriginal.isEmpty()) enqueueCompletedSegments(true);
     }
 
     /** Remove the already translated prefix from later cumulative/final snapshots. */
     private String stripCommittedPrefix(String snapshot) {
-        if (interimCommittedPrefix == null || interimCommittedPrefix.isEmpty()) return snapshot;
-        String prefix = normalizeForMatch(interimCommittedPrefix);
+        if (finalCommittedPrefix == null || finalCommittedPrefix.isEmpty()) return snapshot;
+        String prefix = normalizeForMatch(finalCommittedPrefix);
         String candidate = normalizeForMatch(snapshot);
         if (prefix.isEmpty() || candidate.isEmpty()) return snapshot;
         int common = 0;
@@ -420,21 +411,6 @@ public final class GeminiLiveTranslateClient {
             if (Character.isLetterOrDigit(c)) out.append(c);
         }
         return out.toString();
-    }
-
-    private void enqueueInterimSegments() {
-        String buffer = interimOriginal == null ? "" : interimOriginal.trim();
-        while (!buffer.isEmpty()) {
-            int cut = findInterimBoundary(buffer);
-            if (cut <= 0) break;
-            String segment = buffer.substring(0, cut).trim();
-            if (segment.isEmpty()) break;
-            buffer = buffer.substring(cut).trim();
-            interimOriginal = buffer;
-            interimCommittedPrefix = appendText(interimCommittedPrefix, segment);
-            enqueueTranslation(segment);
-        }
-        interimOriginal = buffer;
     }
 
     /**
@@ -551,33 +527,28 @@ public final class GeminiLiveTranslateClient {
     }
 
     /**
-     * If the recognizer pauses between interim updates without sending turnComplete,
-     * flush the short tail so music lyrics are screened too and short host phrases
-     * do not remain stuck in the live row.
+     * Flush only confirmed final text after a short quiet window. Interim hypotheses
+     * never trigger translation, even when the recognizer pauses.
      */
-    private synchronized void scheduleInterimFlush() {
-        cancelPendingInterimFlush();
-        final long revision = interimFlushRevision;
-        pendingInterimFlush = segmentScheduler.schedule(() -> {
+    private synchronized void scheduleFinalFlush() {
+        cancelPendingFinalFlush();
+        final long revision = finalFlushRevision;
+        pendingFinalFlush = segmentScheduler.schedule(() -> {
             synchronized (GeminiLiveTranslateClient.this) {
-                if (!isRunning.get() || revision != interimFlushRevision) return;
-                pendingInterimFlush = null;
-                String tail = interimOriginal == null ? "" : interimOriginal.trim();
-                if (tail.isEmpty()) return;
-                interimOriginal = "";
-                interimCommittedPrefix = appendText(interimCommittedPrefix, tail);
-                currentOriginal = appendText(currentOriginal, tail);
+                if (!isRunning.get() || revision != finalFlushRevision) return;
+                pendingFinalFlush = null;
+                if (currentOriginal == null || currentOriginal.trim().isEmpty()) return;
                 enqueueCompletedSegments(true);
                 publishLiveSnapshot();
             }
-        }, 350L, TimeUnit.MILLISECONDS);
+        }, 450L, TimeUnit.MILLISECONDS);
     }
 
-    private synchronized void cancelPendingInterimFlush() {
-        interimFlushRevision++;
-        if (pendingInterimFlush != null) {
-            pendingInterimFlush.cancel(false);
-            pendingInterimFlush = null;
+    private synchronized void cancelPendingFinalFlush() {
+        finalFlushRevision++;
+        if (pendingFinalFlush != null) {
+            pendingFinalFlush.cancel(false);
+            pendingFinalFlush = null;
         }
     }
 
