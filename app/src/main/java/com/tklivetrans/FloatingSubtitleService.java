@@ -66,14 +66,16 @@ public final class FloatingSubtitleService extends Service {
     private boolean followLatest = true;
     private int maxTranscriptHeight;
     private String renderedHistoryJson = null;
-    private TextView liveOriginalView;
-    private String renderedLiveOriginal = "";
+    private TextView originalStreamView;
+    private TextView translationStreamView;
+    private String renderedOriginalStream = "";
+    private String renderedTranslationStream = "";
+    private String appliedStyleKey = "";
 
     private final Runnable updater = new Runnable() {
         @Override
         public void run() {
             if (container != null) {
-                applyStyle();
                 refreshTranscript();
                 updateResizeHandleVisibility();
                 handler.postDelayed(this, 150);
@@ -402,19 +404,19 @@ public final class FloatingSubtitleService extends Service {
         int transSize = sp.getInt("translated_size", 20);
         Typeface origTypeface = resolveSubtitleTypeface(sp.getString("original_font", "default"));
         Typeface transTypeface = resolveSubtitleTypeface(sp.getString("translated_font", "default"));
-        for (int i = 0; i < originalsSection.getChildCount(); i++) {
-            View child = originalsSection.getChildAt(i);
-            if (child instanceof TextView) {
-                TextView text = (TextView) child;
-                text.setTextColor(origColor); text.setTextSize(origSize); text.setTypeface(origTypeface);
-            }
+        String styleKey = origColor + ":" + transColor + ":" + origSize + ":" + transSize
+                + ":" + sp.getString("original_font", "default") + ":" + sp.getString("translated_font", "default");
+        if (styleKey.equals(appliedStyleKey)) return;
+        appliedStyleKey = styleKey;
+        if (originalStreamView != null) {
+            originalStreamView.setTextColor(origColor);
+            originalStreamView.setTextSize(origSize);
+            originalStreamView.setTypeface(origTypeface);
         }
-        for (int i = 0; i < translationsSection.getChildCount(); i++) {
-            View child = translationsSection.getChildAt(i);
-            if (child instanceof TextView) {
-                TextView text = (TextView) child;
-                text.setTextColor(transColor); text.setTextSize(transSize); text.setTypeface(transTypeface);
-            }
+        if (translationStreamView != null) {
+            translationStreamView.setTextColor(transColor);
+            translationStreamView.setTextSize(transSize);
+            translationStreamView.setTypeface(transTypeface);
         }
     }
 
@@ -441,37 +443,27 @@ public final class FloatingSubtitleService extends Service {
             historyJson = "[]";
         }
 
-        // Rebuild only when finalized history changes. Interim updates now modify a
-        // single live row instead of deleting/recreating the entire scroll content.
-        boolean historyChanged = !historyJson.equals(renderedHistoryJson);
-        if (historyChanged) {
-            originalsSection.removeAllViews();
-            translationsSection.removeAllViews();
-            liveOriginalView = null;
-            renderedLiveOriginal = "";
-            for (int i = 0; i < history.length(); i++) {
-                JSONObject item = history.optJSONObject(i);
-                if (item != null) addTranscriptPair(item.optString("original", ""), item.optString("translated", ""));
+        StringBuilder originalText = new StringBuilder();
+        StringBuilder translatedText = new StringBuilder();
+        for (int i = 0; i < history.length(); i++) {
+            JSONObject item = history.optJSONObject(i);
+            if (item == null) continue;
+            appendContinuous(originalText, item.optString("original", ""));
+            String translated = item.optString("translated", "");
+            if (shouldShowTranslation(item.optString("original", ""), translated)) {
+                appendContinuous(translatedText, translated);
             }
-            renderedHistoryJson = historyJson;
         }
-
         String liveOriginal = sp.getString("live_original", "");
         String liveTranslation = sp.getString("live_translation", "");
-        if (!liveOriginal.isEmpty() || !liveTranslation.isEmpty() || history.length() > 0) {
+        appendContinuous(originalText, liveOriginal);
+        appendContinuous(translatedText, liveTranslation);
+        if (originalText.length() > 0 || translatedText.length() > 0 || history.length() > 0) {
             if (!hasRecognized) { hasRecognized = true; applyPanelBackground(); }
         }
-        if (!liveOriginal.isEmpty()) {
-            if (liveOriginalView == null) {
-                liveOriginalView = createTranscriptText(liveOriginal, false);
-                originalsSection.addView(liveOriginalView, transcriptTextLayoutParams());
-            } else if (!liveOriginal.equals(renderedLiveOriginal)) liveOriginalView.setText(liveOriginal);
-            renderedLiveOriginal = liveOriginal;
-        } else if (liveOriginalView != null) {
-            originalsSection.removeView(liveOriginalView);
-            liveOriginalView = null;
-            renderedLiveOriginal = "";
-        }
+        updateStreamView(false, originalText.toString());
+        updateStreamView(true, translatedText.toString());
+        renderedHistoryJson = historyJson;
 
         lastRevision = revision;
         scrollView.post(() -> {
@@ -485,20 +477,28 @@ public final class FloatingSubtitleService extends Service {
         });
     }
 
-    private void addTranscriptPair(String original, String translated) {
-        if (original != null && !original.trim().isEmpty()) {
-            originalsSection.addView(createTranscriptText(original, false), transcriptTextLayoutParams());
-        }
-        if (shouldShowTranslation(original, translated)) {
-            translationsSection.addView(createTranscriptText(translated, true), transcriptTextLayoutParams());
-        }
+    private void appendContinuous(StringBuilder target, String value) {
+        if (value == null || value.trim().isEmpty()) return;
+        if (target.length() > 0) target.append(" ");
+        target.append(value.trim().replaceAll("\\s+", " "));
     }
 
-    private LinearLayout.LayoutParams transcriptTextLayoutParams() {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dp(3);
-        return lp;
+    private void updateStreamView(boolean translated, String value) {
+        LinearLayout section = translated ? translationsSection : originalsSection;
+        TextView view = translated ? translationStreamView : originalStreamView;
+        String previous = translated ? renderedTranslationStream : renderedOriginalStream;
+        if (value == null) value = "";
+        if (value.equals(previous)) return;
+        if (view == null) {
+            view = createTranscriptText(value, translated);
+            section.addView(view, new LinearLayout.LayoutParams(
+                    WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT));
+            if (translated) translationStreamView = view; else originalStreamView = view;
+        } else {
+            view.setText(value);
+        }
+        if (translated) renderedTranslationStream = value; else renderedOriginalStream = value;
+        applyStyle();
     }
 
     private TextView createTranscriptText(String value, boolean translated) {
@@ -509,6 +509,9 @@ public final class FloatingSubtitleService extends Service {
         if (translated) text.setTypeface(Typeface.DEFAULT_BOLD);
         text.setGravity(Gravity.START);
         text.setIncludeFontPadding(false);
+        // Keep each stream as one continuous paragraph: no per-segment line breaks.
+        text.setSingleLine(false);
+        text.setHorizontallyScrolling(false);
         text.setLineSpacing(0, 1.0f);
         text.setShadowLayer(dp(2), 0f, dp(1), 0x99000000);
         text.setOnTouchListener(this::panelTouch);
@@ -541,6 +544,11 @@ public final class FloatingSubtitleService extends Service {
             originalsSection = null;
             translationsSection = null;
             liveOriginalView = null;
+            originalStreamView = null;
+            translationStreamView = null;
+            renderedOriginalStream = "";
+            renderedTranslationStream = "";
+            appliedStyleKey = "";
             scrollView = null;
             scrollbar = null;
             liveView = null;
