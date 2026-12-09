@@ -41,6 +41,8 @@ public final class FloatingSubtitleService extends Service {
     private WindowManager.LayoutParams params;
     private LinearLayout container;
     private LinearLayout transcriptContent;
+    private LinearLayout originalsSection;
+    private LinearLayout translationsSection;
     private BoundedScrollView scrollView;
     private SubtitleScrollbar scrollbar;
     private TextView liveView;
@@ -64,9 +66,8 @@ public final class FloatingSubtitleService extends Service {
     private boolean followLatest = true;
     private int maxTranscriptHeight;
     private String renderedHistoryJson = null;
-    private LinearLayout livePair;
+    private TextView liveOriginalView;
     private String renderedLiveOriginal = "";
-    private String renderedLiveTranslation = "";
 
     private final Runnable updater = new Runnable() {
         @Override
@@ -186,6 +187,16 @@ public final class FloatingSubtitleService extends Service {
         transcriptContent = new LinearLayout(this);
         transcriptContent.setOrientation(LinearLayout.VERTICAL);
         transcriptContent.setPadding(dp(2), dp(2), dp(5), dp(4));
+        originalsSection = new LinearLayout(this);
+        originalsSection.setOrientation(LinearLayout.VERTICAL);
+        translationsSection = new LinearLayout(this);
+        translationsSection.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams sourceLp = new LinearLayout.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT);
+        sourceLp.bottomMargin = dp(7);
+        transcriptContent.addView(originalsSection, sourceLp);
+        transcriptContent.addView(translationsSection, new LinearLayout.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT));
         scrollView.addView(transcriptContent, new ScrollView.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT));
 
@@ -383,30 +394,27 @@ public final class FloatingSubtitleService extends Service {
     private void applyStyle() {
         if (container == null) return;
         if (liveView != null) liveView.setTextColor(Color.rgb(98, 217, 197));
-        if (transcriptContent == null) return;
-        for (int i = 0; i < transcriptContent.getChildCount(); i++) {
-            View child = transcriptContent.getChildAt(i);
-            if (child instanceof LinearLayout) applyStyleToPair((LinearLayout) child);
-        }
-    }
-
-    private void applyStyleToPair(LinearLayout pair) {
+        if (originalsSection == null || translationsSection == null) return;
         SharedPreferences sp = getSharedPreferences("subtitle_settings", MODE_PRIVATE);
         int origColor = sp.getInt("original_color", Color.WHITE);
         int transColor = sp.getInt("translated_color", Color.WHITE);
         int origSize = sp.getInt("original_size", 15);
         int transSize = sp.getInt("translated_size", 20);
-        if (pair.getChildCount() >= 1 && pair.getChildAt(0) instanceof TextView) {
-            TextView original = (TextView) pair.getChildAt(0);
-            original.setTextColor(origColor);
-            original.setTextSize(origSize);
-            original.setTypeface(resolveSubtitleTypeface(sp.getString("original_font", "default")));
+        Typeface origTypeface = resolveSubtitleTypeface(sp.getString("original_font", "default"));
+        Typeface transTypeface = resolveSubtitleTypeface(sp.getString("translated_font", "default"));
+        for (int i = 0; i < originalsSection.getChildCount(); i++) {
+            View child = originalsSection.getChildAt(i);
+            if (child instanceof TextView) {
+                TextView text = (TextView) child;
+                text.setTextColor(origColor); text.setTextSize(origSize); text.setTypeface(origTypeface);
+            }
         }
-        if (pair.getChildCount() >= 2 && pair.getChildAt(1) instanceof TextView) {
-            TextView translated = (TextView) pair.getChildAt(1);
-            translated.setTextColor(transColor);
-            translated.setTextSize(transSize);
-            translated.setTypeface(resolveSubtitleTypeface(sp.getString("translated_font", "default")));
+        for (int i = 0; i < translationsSection.getChildCount(); i++) {
+            View child = translationsSection.getChildAt(i);
+            if (child instanceof TextView) {
+                TextView text = (TextView) child;
+                text.setTextColor(transColor); text.setTextSize(transSize); text.setTypeface(transTypeface);
+            }
         }
     }
 
@@ -437,15 +445,13 @@ public final class FloatingSubtitleService extends Service {
         // single live row instead of deleting/recreating the entire scroll content.
         boolean historyChanged = !historyJson.equals(renderedHistoryJson);
         if (historyChanged) {
-            transcriptContent.removeAllViews();
-            livePair = null;
+            originalsSection.removeAllViews();
+            translationsSection.removeAllViews();
+            liveOriginalView = null;
             renderedLiveOriginal = "";
-            renderedLiveTranslation = "";
             for (int i = 0; i < history.length(); i++) {
                 JSONObject item = history.optJSONObject(i);
-                if (item != null) {
-                    addTranscriptPair(item.optString("original", ""), item.optString("translated", ""));
-                }
+                if (item != null) addTranscriptPair(item.optString("original", ""), item.optString("translated", ""));
             }
             renderedHistoryJson = historyJson;
         }
@@ -453,25 +459,18 @@ public final class FloatingSubtitleService extends Service {
         String liveOriginal = sp.getString("live_original", "");
         String liveTranslation = sp.getString("live_translation", "");
         if (!liveOriginal.isEmpty() || !liveTranslation.isEmpty() || history.length() > 0) {
-            if (!hasRecognized) {
-                hasRecognized = true;
-                applyPanelBackground();
-            }
+            if (!hasRecognized) { hasRecognized = true; applyPanelBackground(); }
         }
-        if (!liveOriginal.isEmpty() || !liveTranslation.isEmpty()) {
-            if (livePair == null) {
-                livePair = addTranscriptPair(liveOriginal, liveTranslation);
-            } else if (!liveOriginal.equals(renderedLiveOriginal)
-                    || !liveTranslation.equals(renderedLiveTranslation)) {
-                updateTranscriptPair(livePair, liveOriginal, liveTranslation);
-            }
+        if (!liveOriginal.isEmpty()) {
+            if (liveOriginalView == null) {
+                liveOriginalView = createTranscriptText(liveOriginal, false);
+                originalsSection.addView(liveOriginalView, transcriptTextLayoutParams());
+            } else if (!liveOriginal.equals(renderedLiveOriginal)) liveOriginalView.setText(liveOriginal);
             renderedLiveOriginal = liveOriginal;
-            renderedLiveTranslation = liveTranslation;
-        } else if (livePair != null) {
-            transcriptContent.removeView(livePair);
-            livePair = null;
+        } else if (liveOriginalView != null) {
+            originalsSection.removeView(liveOriginalView);
+            liveOriginalView = null;
             renderedLiveOriginal = "";
-            renderedLiveTranslation = "";
         }
 
         lastRevision = revision;
@@ -486,45 +485,34 @@ public final class FloatingSubtitleService extends Service {
         });
     }
 
-    private LinearLayout addTranscriptPair(String original, String translated) {
-        if (original == null || original.isEmpty()) return null;
-        LinearLayout pair = new LinearLayout(this);
-        pair.setOrientation(LinearLayout.VERTICAL);
-        pair.setPadding(dp(1), dp(1), dp(2), dp(2));
-
-        TextView originalText = new TextView(this);
-        originalText.setText(original);
-        originalText.setTextColor(Color.WHITE);
-        originalText.setTextSize(15);
-        originalText.setGravity(Gravity.START);
-        originalText.setIncludeFontPadding(false);
-        originalText.setLineSpacing(0, 1.0f);
-        originalText.setShadowLayer(dp(2), 0f, dp(1), 0x99000000);
-        originalText.setOnTouchListener(this::panelTouch);
-        pair.addView(originalText, new LinearLayout.LayoutParams(
-                WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT));
-
-        if (shouldShowTranslation(original, translated)) {
-            TextView translatedText = new TextView(this);
-            translatedText.setText(translated);
-            translatedText.setTextColor(Color.rgb(98, 217, 197));
-            translatedText.setTextSize(18);
-            translatedText.setTypeface(Typeface.DEFAULT_BOLD);
-            translatedText.setGravity(Gravity.START);
-            translatedText.setIncludeFontPadding(false);
-            translatedText.setLineSpacing(0, 1.0f);
-            translatedText.setShadowLayer(dp(2), 0f, dp(1), 0x99000000);
-            translatedText.setOnTouchListener(this::panelTouch);
-            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
-                    WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT);
-            tlp.topMargin = 0;
-            pair.addView(translatedText, tlp);
+    private void addTranscriptPair(String original, String translated) {
+        if (original != null && !original.trim().isEmpty()) {
+            originalsSection.addView(createTranscriptText(original, false), transcriptTextLayoutParams());
         }
+        if (shouldShowTranslation(original, translated)) {
+            translationsSection.addView(createTranscriptText(translated, true), transcriptTextLayoutParams());
+        }
+    }
 
-        transcriptContent.addView(pair, new LinearLayout.LayoutParams(
-                WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT));
-        applyStyleToPair(pair);
-        return pair;
+    private LinearLayout.LayoutParams transcriptTextLayoutParams() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(3);
+        return lp;
+    }
+
+    private TextView createTranscriptText(String value, boolean translated) {
+        TextView text = new TextView(this);
+        text.setText(value == null ? "" : value);
+        text.setTextColor(translated ? Color.rgb(98, 217, 197) : Color.WHITE);
+        text.setTextSize(translated ? 18 : 15);
+        if (translated) text.setTypeface(Typeface.DEFAULT_BOLD);
+        text.setGravity(Gravity.START);
+        text.setIncludeFontPadding(false);
+        text.setLineSpacing(0, 1.0f);
+        text.setShadowLayer(dp(2), 0f, dp(1), 0x99000000);
+        text.setOnTouchListener(this::panelTouch);
+        return text;
     }
 
     // Do not render a second line when translation is effectively identical to source.
@@ -544,40 +532,15 @@ public final class FloatingSubtitleService extends Service {
         return normalized.toString();
     }
 
-    private void updateTranscriptPair(LinearLayout pair, String original, String translated) {
-        if (pair == null) return;
-        TextView originalView = pair.getChildCount() > 0 && pair.getChildAt(0) instanceof TextView
-                ? (TextView) pair.getChildAt(0) : null;
-        if (originalView != null) originalView.setText(original == null ? "" : original);
-        TextView translatedView = pair.getChildCount() > 1 && pair.getChildAt(1) instanceof TextView
-                ? (TextView) pair.getChildAt(1) : null;
-        if (shouldShowTranslation(original, translated)) {
-            if (translatedView == null) {
-                translatedView = new TextView(this);
-                translatedView.setTextColor(Color.rgb(98, 217, 197));
-                translatedView.setTextSize(18);
-                translatedView.setTypeface(Typeface.DEFAULT_BOLD);
-                translatedView.setGravity(Gravity.START);
-                translatedView.setIncludeFontPadding(false);
-                translatedView.setLineSpacing(0, 1.0f);
-                translatedView.setShadowLayer(dp(2), 0f, dp(1), 0x99000000);
-                translatedView.setOnTouchListener(this::panelTouch);
-                pair.addView(translatedView, new LinearLayout.LayoutParams(
-                        WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT));
-            }
-            translatedView.setText(translated);
-            applyStyleToPair(pair);
-        } else if (translatedView != null) {
-            pair.removeView(translatedView);
-        }
-    }
-
     private void removePanel() {
         handler.removeCallbacks(updater);
         if (container != null && wm != null) {
             try { wm.removeView(container); } catch (Exception ignored) {}
             container = null;
             transcriptContent = null;
+            originalsSection = null;
+            translationsSection = null;
+            liveOriginalView = null;
             scrollView = null;
             scrollbar = null;
             liveView = null;

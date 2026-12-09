@@ -58,10 +58,9 @@ public final class GeminiLiveTranslateClient {
     private final AtomicLong transcriptionEventsReceived = new AtomicLong(0L);
     private volatile String lastServerEvent = "尚未收到服务器消息";
 
-    // Keep classification and translation off the WebSocket callback thread.
-    // Classification is ordered; translations can run concurrently after approval.
-    private final ExecutorService lyricFilterExecutor = Executors.newSingleThreadExecutor();
-    private final ExecutorService translationExecutor = Executors.newFixedThreadPool(2);
+    // The live transcription model filters non-host audio; do not add a second
+    // network classifier request before each translation segment.
+    private final ExecutorService translationExecutor = Executors.newFixedThreadPool(3);
     private final ScheduledExecutorService segmentScheduler = Executors.newSingleThreadScheduledExecutor();
     private final LinkedHashMap<Long, PendingSegment> pendingSegments = new LinkedHashMap<>();
     private ScheduledFuture<?> pendingInterimFlush;
@@ -74,17 +73,13 @@ public final class GeminiLiveTranslateClient {
     private String interimCommittedPrefix = "";
     private String lastFinalTranscriptionSnapshot = "";
     private final Set<String> translatedSegmentKeys = new LinkedHashSet<>();
-    private final List<String> recentSegments = new ArrayList<>();
 
     private static final class PendingSegment {
         final long id;
         final String text;
-        final String recentContext;
-
-        PendingSegment(long id, String text, String recentContext) {
+        PendingSegment(long id, String text) {
             this.id = id;
             this.text = text;
-            this.recentContext = recentContext;
         }
     }
 
@@ -119,7 +114,6 @@ public final class GeminiLiveTranslateClient {
         }
         cancelPendingInterimFlush();
         pendingSegments.clear();
-        lyricFilterExecutor.shutdownNow();
         translationExecutor.shutdownNow();
         segmentScheduler.shutdownNow();
     }
@@ -451,20 +445,20 @@ public final class GeminiLiveTranslateClient {
         for (int i = 0; i < text.length(); i++) {
             if ("。！？!?；;，,.".indexOf(text.charAt(i)) >= 0) return i + 1;
         }
-        if (text.length() < 48) return -1;
+        if (text.length() < 34) return -1;
 
-        int limit = Math.min(64, text.length());
+        int limit = Math.min(44, text.length());
         String[] clauses = {" and ", " but ", " because ", " so ", " which ", " when ", " while ", " that "};
         int clauseBoundary = -1;
         for (String clause : clauses) {
             int position = text.lastIndexOf(clause, limit);
-            if (position >= 32 && position > clauseBoundary) clauseBoundary = position;
+            if (position >= 22 && position > clauseBoundary) clauseBoundary = position;
         }
         if (clauseBoundary > 0) return clauseBoundary;
 
         int space = text.lastIndexOf(' ', limit);
-        if (space >= 32) return space;
-        return safeBoundary(text, Math.min(52, text.length()));
+        if (space >= 22) return space;
+        return safeBoundary(text, Math.min(36, text.length()));
     }
 
     private boolean endsAtNaturalPause(String text) {
@@ -499,10 +493,10 @@ public final class GeminiLiveTranslateClient {
         for (int i = 0; i < text.length(); i++) {
             if ("。！？!?；;，,.".indexOf(text.charAt(i)) >= 0) return i + 1;
         }
-        if (text.length() >= 80) {
-            int split = Math.min(72, text.length());
+        if (text.length() >= 58) {
+            int split = Math.min(48, text.length());
             int space = text.lastIndexOf(' ', split);
-            if (space >= 40) return space;
+            if (space >= 28) return space;
             return safeBoundary(text, split);
         }
         return flushRemainder ? text.length() : -1;
@@ -530,59 +524,17 @@ public final class GeminiLiveTranslateClient {
             translatedSegmentKeys.remove(first);
         }
 
-        PendingSegment pending = new PendingSegment(nextSegmentId++, segment, buildRecentContext());
+        PendingSegment pending = new PendingSegment(nextSegmentId++, segment);
         pendingSegments.put(pending.id, pending);
+        // Save source immediately; translation fills this stable history row asynchronously.
+        listener.onSubtitleUpdated(pending.text, "", true, pending.id);
+        pendingSegments.remove(pending.id);
         publishLiveSnapshot();
-
         try {
-            lyricFilterExecutor.execute(() -> classifyPendingSegment(pending));
+            translationExecutor.execute(() -> translateSegment(pending));
         } catch (RuntimeException rejected) {
-            pendingSegments.remove(pending.id);
-            translatedSegmentKeys.remove(key);
-            publishLiveSnapshot();
-            Log.w(TAG, "Unable to queue speech classification", rejected);
-        }
-    }
-
-    private String buildRecentContext() {
-        StringBuilder context = new StringBuilder();
-        int start = Math.max(0, recentSegments.size() - 6);
-        for (int i = start; i < recentSegments.size(); i++) {
-            if (context.length() > 0) context.append(" / ");
-            context.append(recentSegments.get(i));
-        }
-        return context.toString();
-    }
-
-    private void classifyPendingSegment(PendingSegment pending) {
-        boolean lyric = false;
-        try {
-            lyric = TranslationClient.isLikelySongLyric(apiKey, pending.text, pending.recentContext);
-        } catch (Exception filterError) {
-            // Fail open: a classifier/network failure must not discard genuine host speech.
-            Log.w(TAG, "Speech filter unavailable; retain segment", filterError);
-        }
-        if (!isRunning.get()) return;
-
-        synchronized (this) {
-            if (pendingSegments.remove(pending.id) == null) return;
-            if (lyric) {
-                // Suppression is silent: no subtitle row and no user-facing filter status.
-                Log.d(TAG, "Ignored background music lyric segment");
-            } else {
-                recentSegments.add(pending.text);
-                while (recentSegments.size() > 8) recentSegments.remove(0);
-                // Store the source immediately. The translation callback fills this exact
-                // history row later using the stable segment ID.
-                listener.onSubtitleUpdated(pending.text, "", true, pending.id);
-                try {
-                    translationExecutor.execute(() -> translateSegment(pending));
-                } catch (RuntimeException rejected) {
-                    Log.w(TAG, "Unable to queue translation", rejected);
-                    listener.onError("翻译队列暂不可用");
-                }
-            }
-            publishLiveSnapshot();
+            Log.w(TAG, "Unable to queue translation", rejected);
+            listener.onError("翻译队列暂不可用");
         }
     }
 
@@ -618,7 +570,7 @@ public final class GeminiLiveTranslateClient {
                 enqueueCompletedSegments(true);
                 publishLiveSnapshot();
             }
-        }, 1100L, TimeUnit.MILLISECONDS);
+        }, 550L, TimeUnit.MILLISECONDS);
     }
 
     private synchronized void cancelPendingInterimFlush() {
