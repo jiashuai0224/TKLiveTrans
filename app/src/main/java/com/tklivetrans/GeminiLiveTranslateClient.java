@@ -49,6 +49,7 @@ public final class GeminiLiveTranslateClient {
     private volatile WebSocket webSocket;
     private final AtomicBoolean isSetupComplete = new AtomicBoolean(false);
     private final AtomicBoolean isRunning = new AtomicBoolean(false);
+    private final AtomicBoolean reconnectScheduled = new AtomicBoolean(false);
     private volatile long sessionStartMs = 0L;
     private final AtomicLong audioChunksSent = new AtomicLong(0L);
     private final AtomicLong audioSendRejected = new AtomicLong(0L);
@@ -210,12 +211,17 @@ public final class GeminiLiveTranslateClient {
             public void onClosing(WebSocket ws, int code, String reason) {
                 isSetupComplete.set(false);
                 listener.onError("Gemini WebSocket 正在关闭：" + code + " · " + reason);
+                // Wait for onClosed before reconnecting; onClosed is the single
+                // recovery point for server-initiated graceful session termination.
             }
 
             @Override
             public void onClosed(WebSocket ws, int code, String reason) {
                 isSetupComplete.set(false);
-                if (isRunning.get()) listener.onError("Gemini WebSocket 已关闭：" + code + " · " + reason);
+                if (isRunning.get()) {
+                    listener.onError("Gemini WebSocket 已关闭：" + code + " · " + reason);
+                    scheduleReconnect(ws, "server closed websocket");
+                }
             }
 
             @Override
@@ -224,16 +230,31 @@ public final class GeminiLiveTranslateClient {
                 String msg = (t != null && t.getMessage() != null) ? t.getMessage() : "网络或代理异常";
                 if (response != null) msg += " · HTTP " + response.code();
                 listener.onError("连接中断: " + msg);
-                if (isRunning.get()) {
-                    new Thread(() -> {
-                        try {
-                            Thread.sleep(2500);
-                            if (isRunning.get()) connectInternal();
-                        } catch (InterruptedException ignored) {}
-                    }).start();
-                }
+                scheduleReconnect(ws, "websocket failure");
             }
         });
+    }
+
+    /**
+     * Recover a session when Gemini closes the socket without sending goAway.
+     * Ignore callbacks from sockets that have already been replaced by a newer session.
+     */
+    private void scheduleReconnect(WebSocket source, String reason) {
+        if (!isRunning.get() || source != webSocket) return;
+        if (!reconnectScheduled.compareAndSet(false, true)) return;
+        try {
+            segmentScheduler.schedule(() -> {
+                reconnectScheduled.set(false);
+                synchronized (GeminiLiveTranslateClient.this) {
+                    if (!isRunning.get() || source != webSocket) return;
+                    Log.w(TAG, "Reconnecting after " + reason);
+                    reconnect();
+                }
+            }, 1500L, TimeUnit.MILLISECONDS);
+        } catch (RuntimeException rejected) {
+            reconnectScheduled.set(false);
+            Log.w(TAG, "Unable to schedule websocket reconnect", rejected);
+        }
     }
 
     private void sendSetupMessage(WebSocket ws) {
