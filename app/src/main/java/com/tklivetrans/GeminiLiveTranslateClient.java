@@ -253,6 +253,18 @@ public final class GeminiLiveTranslateClient {
             generationConfig.put("responseModalities", new JSONArray().put("TEXT"));
             setup.put("generationConfig", generationConfig);
 
+            // End a speech turn after a shorter natural pause so confirmed transcript
+            // chunks arrive sooner instead of waiting for a long silence.
+            JSONObject activityDetection = new JSONObject();
+            activityDetection.put("disabled", false);
+            activityDetection.put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH");
+            activityDetection.put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH");
+            activityDetection.put("prefixPaddingMs", 40);
+            activityDetection.put("silenceDurationMs", 500);
+            JSONObject realtimeInputConfig = new JSONObject();
+            realtimeInputConfig.put("automaticActivityDetection", activityDetection);
+            setup.put("realtimeInputConfig", realtimeInputConfig);
+
             JSONObject root = new JSONObject();
             root.put("setup", setup);
             ws.send(root.toString());
@@ -469,10 +481,12 @@ public final class GeminiLiveTranslateClient {
         for (int i = 0; i < text.length(); i++) {
             if ("。！？!?；;，,.".indexOf(text.charAt(i)) >= 0) return i + 1;
         }
-        if (text.length() >= 44) {
-            int split = Math.min(36, text.length());
+        // Keep confirmed chunks short enough for responsive translation, including
+        // languages such as Chinese that do not use spaces between words.
+        if (text.length() >= 26) {
+            int split = Math.min(24, text.length());
             int space = text.lastIndexOf(' ', split);
-            if (space >= 20) return space;
+            if (space >= 14) return space;
             return safeBoundary(text, split);
         }
         return flushRemainder ? text.length() : -1;
