@@ -62,7 +62,10 @@ public final class GeminiLiveTranslateClient {
     private final ScheduledExecutorService segmentScheduler = Executors.newSingleThreadScheduledExecutor();
     private final LinkedHashMap<Long, PendingSegment> pendingSegments = new LinkedHashMap<>();
     private ScheduledFuture<?> pendingFinalFlush;
+    private ScheduledFuture<?> pendingInterimTranslation;
     private long finalFlushRevision = 0L;
+    private long interimRevision = 0L;
+    private boolean draftTranslationInFlight = false;
     private long nextSegmentId = 1L;
 
     private String currentOriginal = "";
@@ -110,6 +113,7 @@ public final class GeminiLiveTranslateClient {
             ws.close(1000, "Client stopped");
         }
         cancelPendingFinalFlush();
+        cancelPendingInterimTranslation();
         pendingSegments.clear();
         translationExecutor.shutdownNow();
         segmentScheduler.shutdownNow();
@@ -160,6 +164,7 @@ public final class GeminiLiveTranslateClient {
         isSetupComplete.set(false);
         // Preserve recognized text that has not yet reached the translation queue.
         flushBufferedSpeech();
+        cancelPendingInterimTranslation();
         currentOriginal = "";
         interimOriginal = "";
         finalCommittedPrefix = "";
@@ -307,6 +312,7 @@ public final class GeminiLiveTranslateClient {
                     // Interim hypotheses are display-only: never save, segment, or translate.
                     String visible = stripCommittedPrefix(interim);
                     interimOriginal = visible == null ? interim : visible;
+                    scheduleInterimTranslation(interimOriginal);
                 }
             }
 
@@ -322,6 +328,7 @@ public final class GeminiLiveTranslateClient {
                         currentOriginal = appendText(currentOriginal, remaining);
                         finalCommittedPrefix = appendText(finalCommittedPrefix, remaining);
                         interimOriginal = stripCommittedPrefix(interimOriginal);
+                        scheduleInterimTranslation(interimOriginal);
                     }
                     // Translate complete clauses/long segments immediately. Keep only a
                     // short confirmed tail so adjacent final updates can be combined.
@@ -334,6 +341,7 @@ public final class GeminiLiveTranslateClient {
             if (turnComplete) {
                 cancelPendingFinalFlush();
                 interimOriginal = "";
+                cancelPendingInterimTranslation();
                 enqueueCompletedSegments(true);
                 finalCommittedPrefix = "";
                 lastFinalTranscriptionSnapshot = "";
@@ -394,6 +402,7 @@ public final class GeminiLiveTranslateClient {
         cancelPendingFinalFlush();
         // Never promote an unconfirmed interim hypothesis during reconnect.
         interimOriginal = "";
+        cancelPendingInterimTranslation();
         if (!currentOriginal.isEmpty()) enqueueCompletedSegments(true);
     }
 
@@ -565,6 +574,69 @@ public final class GeminiLiveTranslateClient {
         if (pendingFinalFlush != null) {
             pendingFinalFlush.cancel(false);
             pendingFinalFlush = null;
+        }
+    }
+
+    /** Translate a debounced interim snapshot for live preview without committing it to history. */
+    private synchronized void scheduleInterimTranslation(String source) {
+        interimRevision++;
+        final long revision = interimRevision;
+        if (pendingInterimTranslation != null) {
+            pendingInterimTranslation.cancel(false);
+            pendingInterimTranslation = null;
+        }
+        final String snapshot = source == null ? "" : source.trim();
+        if (!isRunning.get() || snapshot.length() < 2) return;
+
+        pendingInterimTranslation = segmentScheduler.schedule(() -> {
+            synchronized (GeminiLiveTranslateClient.this) {
+                if (!isRunning.get() || revision != interimRevision) return;
+                pendingInterimTranslation = null;
+                // Never build a backlog of obsolete draft requests. The in-flight request
+                // will schedule the newest snapshot when it finishes.
+                if (draftTranslationInFlight) return;
+                draftTranslationInFlight = true;
+            }
+
+            try {
+                translationExecutor.execute(() -> {
+                    String translated = null;
+                    try {
+                        translated = TranslationClient.translate(context, snapshot);
+                    } catch (Exception e) {
+                        Log.d(TAG, "Interim translation preview failed: " + e.getMessage());
+                    }
+
+                    synchronized (GeminiLiveTranslateClient.this) {
+                        draftTranslationInFlight = false;
+                        if (translated != null && !translated.trim().isEmpty()
+                                && isRunning.get()
+                                && revision == interimRevision
+                                && snapshot.equals(interimOriginal)) {
+                            // isFinal=false updates only the live row; final text is saved
+                            // separately under its stable segment ID.
+                            listener.onSubtitleUpdated(snapshot, translated.trim(), false, 0L);
+                        } else if (isRunning.get()
+                                && interimOriginal != null
+                                && !interimOriginal.trim().isEmpty()) {
+                            scheduleInterimTranslation(interimOriginal);
+                        }
+                    }
+                });
+            } catch (RuntimeException rejected) {
+                synchronized (GeminiLiveTranslateClient.this) {
+                    draftTranslationInFlight = false;
+                }
+                Log.w(TAG, "Unable to queue interim translation preview", rejected);
+            }
+        }, 700L, TimeUnit.MILLISECONDS);
+    }
+
+    private synchronized void cancelPendingInterimTranslation() {
+        interimRevision++;
+        if (pendingInterimTranslation != null) {
+            pendingInterimTranslation.cancel(false);
+            pendingInterimTranslation = null;
         }
     }
 
