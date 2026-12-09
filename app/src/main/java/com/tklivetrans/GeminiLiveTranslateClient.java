@@ -585,7 +585,8 @@ public final class GeminiLiveTranslateClient {
             pendingInterimTranslation.cancel(false);
             pendingInterimTranslation = null;
         }
-        final String snapshot = source == null ? "" : source.trim();
+        // Include the confirmed-but-not-yet-cut tail as well as the latest interim hypothesis.
+        final String snapshot = appendText(currentOriginal, source).trim();
         if (!isRunning.get() || snapshot.length() < 2) return;
 
         pendingInterimTranslation = segmentScheduler.schedule(() -> {
@@ -612,7 +613,7 @@ public final class GeminiLiveTranslateClient {
                         if (translated != null && !translated.trim().isEmpty()
                                 && isRunning.get()
                                 && revision == interimRevision
-                                && snapshot.equals(interimOriginal)) {
+                                && snapshot.equals(appendText(currentOriginal, interimOriginal))) {
                             // isFinal=false updates only the live row; final text is saved
                             // separately under its stable segment ID.
                             listener.onSubtitleUpdated(snapshot, translated.trim(), false, 0L);
