@@ -25,7 +25,9 @@ public final class EventReceiver extends BroadcastReceiver {
         }
 
         String method = intent.getStringExtra("method");
-        boolean forceNewRoom = "startRoom".equals(method);
+        boolean forceNewRoom = "startRoom".equals(method) || "enterRoom".equals(method)
+                || "onRoomEnter".equals(method) || "onRoomStart".equals(method)
+                || "onRoomChanged".equals(method);
         boolean active;
         if ("LIVE_FRAGMENT_VISIBLE".equals(type)) {
             active = true;
