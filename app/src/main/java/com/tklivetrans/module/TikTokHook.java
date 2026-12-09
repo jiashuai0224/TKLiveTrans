@@ -35,9 +35,9 @@ public final class TikTokHook implements IXposedHookLoadPackage {
 
         hookActivityLifecycle();
         hookLiveFragment(lpparam.classLoader, LIVE_FRAGMENT,
-                new String[]{"onResume", "onPause", "onReveal", "onConceal", "startRoom", "endRoom"});
+                new String[]{"onResume", "onPause", "onReveal", "onConceal", "startRoom", "endRoom", "enterRoom", "onRoomEnter", "onRoomStart", "onRoomChanged"});
         hookLiveFragment(lpparam.classLoader, ROOM_FRAGMENT,
-                new String[]{"onResume", "onPause", "setup"});
+                new String[]{"onResume", "onPause", "setup", "startRoom", "endRoom", "enterRoom", "onRoomEnter", "onRoomStart", "onRoomChanged"});
     }
 
     private void hookActivityLifecycle() {
@@ -95,7 +95,9 @@ public final class TikTokHook implements IXposedHookLoadPackage {
 
     private String mapEvent(String method) {
         if ("onConceal".equals(method) || "endRoom".equals(method) || "onPause".equals(method)) return "LIVE_FRAGMENT_HIDDEN";
-        if ("onReveal".equals(method) || "startRoom".equals(method) || "onResume".equals(method)) return "LIVE_FRAGMENT_VISIBLE";
+        if ("onReveal".equals(method) || "startRoom".equals(method) || "enterRoom".equals(method)
+                || "onRoomEnter".equals(method) || "onRoomStart".equals(method)
+                || "onRoomChanged".equals(method) || "onResume".equals(method)) return "LIVE_FRAGMENT_VISIBLE";
         return "LIVE_FRAGMENT_EVENT";
     }
 
