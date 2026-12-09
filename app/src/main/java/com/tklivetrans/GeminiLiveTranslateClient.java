@@ -9,10 +9,8 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -72,7 +70,6 @@ public final class GeminiLiveTranslateClient {
     // Confirmed final transcript already committed; used to trim rolling interim display.
     private String finalCommittedPrefix = "";
     private String lastFinalTranscriptionSnapshot = "";
-    private final Set<String> translatedSegmentKeys = new LinkedHashSet<>();
 
     private static final class PendingSegment {
         final long id;
@@ -505,15 +502,9 @@ public final class GeminiLiveTranslateClient {
     private synchronized void enqueueTranslation(String source) {
         if (source == null || source.trim().isEmpty() || !isRunning.get()) return;
         final String segment = source.trim();
-        final String key = normalizeForMatch(segment);
-        if (key.isEmpty() || translatedSegmentKeys.contains(key)) return;
-
-        translatedSegmentKeys.add(key);
-        while (translatedSegmentKeys.size() > 240) {
-            String first = translatedSegmentKeys.iterator().next();
-            translatedSegmentKeys.remove(first);
-        }
-
+        // Do not deduplicate by transcript text: a host may legitimately repeat a phrase.
+        // Rolling/cumulative Gemini snapshots are already filtered in extractNewFinalSnapshot();
+        // each accepted segment receives its own stable ID so repeated speech remains visible.
         PendingSegment pending = new PendingSegment(nextSegmentId++, segment);
         pendingSegments.put(pending.id, pending);
         // Save source immediately; translation fills this stable history row asynchronously.
