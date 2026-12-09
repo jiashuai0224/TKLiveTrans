@@ -354,19 +354,30 @@ public final class GeminiLiveTranslateClient {
         String current = snapshot == null ? "" : snapshot.trim();
         if (current.isEmpty()) return "";
         String previous = lastFinalTranscriptionSnapshot == null ? "" : lastFinalTranscriptionSnapshot.trim();
-        lastFinalTranscriptionSnapshot = current;
-        if (previous.isEmpty()) return current;
+        if (previous.isEmpty()) {
+            lastFinalTranscriptionSnapshot = current;
+            return current;
+        }
 
         String prevNorm = normalizeForMatch(previous);
         String currNorm = normalizeForMatch(current);
-        if (prevNorm.isEmpty() || currNorm.isEmpty()) return current;
+        if (prevNorm.isEmpty() || currNorm.isEmpty()) {
+            lastFinalTranscriptionSnapshot = current;
+            return current;
+        }
+        // Ignore duplicate or regressive rolling snapshots without moving the baseline backward.
         if (currNorm.equals(prevNorm) || prevNorm.startsWith(currNorm)) return "";
 
         int common = 0;
         while (common < prevNorm.length() && common < currNorm.length()
                 && prevNorm.charAt(common) == currNorm.charAt(common)) common++;
         int threshold = Math.max(8, Math.round(prevNorm.length() * 0.65f));
-        if (common < threshold) return current;
+        if (common < threshold) {
+            // No meaningful overlap: Gemini supplied a new delta rather than a cumulative snapshot.
+            lastFinalTranscriptionSnapshot = current;
+            return current;
+        }
+        lastFinalTranscriptionSnapshot = current;
 
         int consumed = 0;
         int normalizedCount = 0;
